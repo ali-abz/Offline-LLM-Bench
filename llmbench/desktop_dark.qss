@@ -1,0 +1,32 @@
+QMainWindow, QWidget#desktop, QStackedWidget#workspacePages { background: #121925; }
+QWidget { color: #e7edf7; }
+QFrame#appHeader { background: #0e1521; }
+QLabel#pageTitle { color: #f0f5ff; }
+QLabel#muted { color: #a9b8cb; }
+QLabel#metadata { background: #151f2f; border-color: #2a3950; color: #bccbe1; }
+QLabel#statusBar { background: #182232; border-color: #2a3950; color: #b0bfd4; }
+QFrame#card, QFrame#actionBar { background: #1b2535; border-color: #2d3d54; }
+QFrame#systemStrip, QFrame#hintPanel { background: #202e44; border-color: #324561; }
+QPushButton { background: #233149; color: #e7edf7; border-color: #3a4d68; }
+QPushButton:hover { background: #2c405e; border-color: #5b769c; }
+QPushButton:disabled { color: #a2b0c5; background: #222c3d; border-color: #34425a; }
+QPushButton#primary { color: #ffffff; background: #285db4; border-color: #4880d7; }
+QPushButton#primary:hover { background: #326aca; }
+QPushButton#primary:disabled { color: #a2b0c5; background: #263345; border-color: #374965; }
+QPushButton#danger { color: #ffb5a9; background: #422b34; border-color: #69434d; }
+QPushButton#danger:disabled { color: #a2b0c5; background: #222c3d; border-color: #34425a; }
+QPushButton#setupTab { background: #1d2b40; color: #b7c8e0; }
+QPushButton#setupTab:checked { background: #2b456b; color: #e1eeff; border-color: #5e83b6; }
+QPushButton#hintButton, QLabel#expectedAnswer { color: #afceff; }
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit { background: #151e2c; color: #e7edf7; border-color: #3a4d68; selection-background-color: #29456c; selection-color: #ffffff; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPushButton:focus { border-color: #8db9ff; }
+QSpinBox:disabled, QDoubleSpinBox:disabled, QLineEdit:disabled, QComboBox:disabled { color: #a2b0c5; background: #222c3d; }
+QComboBox QAbstractItemView { background: #182334; color: #e7edf7; border-color: #3a4d68; selection-background-color: #29456c; selection-color: #ffffff; }
+QTableWidget { color: #e7edf7; background: #161f2e; alternate-background-color: #1a2536; border-color: #34445c; selection-background-color: #29456c; selection-color: #ffffff; }
+QHeaderView::section { color: #bdcbe0; background: #25334a; }
+QScrollBar:vertical, QScrollBar:horizontal { background: #1d2a3e; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: #667d9e; border-color: #1d2a3e; }
+QScrollBar::handle:hover { background: #8ba7ce; }
+QProgressBar { background: #222f45; color: #f0f5ff; }
+QProgressBar::chunk { background: #295eae; }
+QLabel#currentStep { color: #a9caff; }

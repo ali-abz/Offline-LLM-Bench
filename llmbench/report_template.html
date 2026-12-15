@@ -1,0 +1,1134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="llmbench-report-layout" content="10">
+<title>Offline Benchmark Report</title>
+<script>
+try {
+  if(localStorage.getItem("llmbench-report-theme")==="light") document.documentElement.dataset.theme="light";
+} catch {}
+</script>
+<style>
+:root{color-scheme:light;--ink:#172d32;--muted:#4b6469;--teal:#087f71;--violet:#684bb1;--orange:#b36b20;--bg:#edf3f1;--line:#d5e4df;--surface:#fff;--link:#086b60;--soft:#d9efe5;--good:#09685b;--bad:#8f4328;--bad-bg:#f9eee8}
+@media screen{
+  :root:not([data-theme=light]){color-scheme:dark;--ink:#e7edf7;--muted:#a9b8cb;--teal:#57d4bc;--violet:#bda5ff;--orange:#ffba73;--bg:#121925;--line:#35465f;--surface:#1b2535;--link:#92e7d5;--soft:#233f43;--good:#a6e7c9;--bad:#ffb5a9;--bad-bg:#493137}
+}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+[hidden]{display:none!important}
+header{background:#102e33;color:#edf9f5;padding:13px max(24px,calc((100vw - 1300px)/2));display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-weight:650}
+#theme{margin-left:auto;font-size:13px}
+.mark{background:#b4efda;color:#102e33;border-radius:7px;padding:2px 8px;font-size:18px}
+main{max-width:1348px;margin:auto;padding:26px 24px 54px}h1{font-size:clamp(29px,4vw,47px);line-height:1.04;margin:5px 0 11px;letter-spacing:-.043em}
+h2{font-size:20px;letter-spacing:-.02em;margin:0 0 9px}h3{font-size:15px;margin:0 0 7px}.muted{color:var(--muted)}
+.hero,.filters,.stations,.panel,.tiles{margin-bottom:16px}.hero p{margin:0}.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
+label{display:grid;gap:3px;color:var(--muted);font-size:12px;font-weight:650}select,button{font:inherit;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:var(--surface);padding:7px 10px}
+button{cursor:pointer;background:var(--soft);color:var(--link);font-weight:650}.stations,.tiles,.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:13px}
+.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media (max-width:720px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.station,.tile,.panel{background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:16px 19px;min-width:0}
+.station>strong,.tile>strong{display:block}.tile>strong{font-size:26px;letter-spacing:-.04em}.table{overflow:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted)}td{font-size:13px}
+summary{cursor:pointer;font-weight:650;padding:7px 0}details{margin-top:7px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:10px;font-size:12px}
+.bar{margin:10px 0 13px}.bar-title{display:flex;justify-content:space-between;gap:10px;font-size:12px}.track{height:8px;background:var(--bg);border-radius:10px;overflow:hidden}.fill{height:100%;background:var(--teal);border-radius:10px}
+.badge{display:inline-block;background:var(--soft);color:var(--good);border-radius:5px;padding:1px 5px}.bad{background:var(--bad-bg);color:var(--bad)}
+canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospace,monospace;overflow-wrap:anywhere}.actions{display:flex;gap:8px;margin-left:auto}
+.report-links{display:flex;gap:14px;margin-top:8px;font-size:13px}.report-links a{color:var(--link);font-weight:650}
+.metric-definitions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px 24px;margin:6px 0}
+.run-settings{font-size:12px;margin:6px 0}.run-settings dt{font-weight:650}.run-settings dd{margin:0 0 7px;color:var(--muted)}
+.metric-definitions dt{font-weight:650}.metric-definitions dd{margin:0;color:var(--muted);font-size:13px}
+.test-link{font:12px ui-monospace,monospace;color:var(--link);white-space:nowrap}.test-reference{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;margin:5px 0 12px}
+.test-reference input{background:var(--bg);color:var(--link);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font:13px ui-monospace,monospace}
+.test-reference button{padding:3px 8px;font-size:12px}.test-reference .mono{flex-basis:100%}.evidence-case:target{outline:2px solid var(--teal);outline-offset:3px;scroll-margin-top:12px}
+.comparison-group{margin:18px 0}.comparison-chart{border:1px solid var(--line);border-radius:8px;padding:12px}.comparison-chart p{margin:3px 0 9px}.recommendation{color:var(--link);font-weight:650}
+.evidence-model{margin-top:12px;padding:8px 11px;border:1px solid var(--line);border-radius:8px}.evidence-case{margin-left:10px;border-bottom:1px solid var(--line)}.evidence-case h3{margin-top:12px}
+.chart-controls{display:flex;flex-wrap:wrap;gap:12px;margin:9px 0}.chart-controls select{max-width:min(100%,380px)}
+.series-dot{display:inline-block;width:9px;height:9px;margin-inline-end:6px;border-radius:50%;background:hsl(var(--series-hue) 65% var(--chart-lightness,35%))}
+@media screen{:root:not([data-theme=light]){--chart-lightness:67%}}
+.change-bar{display:flex;align-items:center;gap:6px;min-width:76px}.change-bar .track{width:53px}.change-bar .fill{display:block}.loss .fill{background:var(--orange)}
+.expected{border-inline-start:3px solid var(--teal);border-radius:4px}
+@media print{body{background:white}#theme,.actions,.filters,.evidence-controls,.report-links{display:none}.panel{break-inside:avoid}header,.fill{print-color-adjust:exact}main{padding:10px}}
+</style>
+</head>
+<body>
+<header><span class="mark" aria-hidden="true">∿</span> Offline LLM Benchmark<button id="theme" type="button">Light theme</button></header>
+<main>
+<div class="hero"><h1>Offline Benchmark Report</h1><p class="muted">Quality, speed, and resource use from local GGUF runs.</p>
+<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
+<div class="filters">
+<label>Computer<select id="host"></select></label>
+<label>Placement<select id="mode"></select></label>
+<label>Context<select id="context"></select></label>
+<label>Model task<select id="task"></select></label>
+<label>Run phase<select id="phase"></select></label>
+<div class="actions"><button id="export" type="button">Export CSV</button><button id="print" type="button">Print PDF</button></div>
+</div>
+<section class="panel" id="metric-guide"></section>
+<section class="stations" id="stations" aria-label="Computers"></section>
+<section class="tiles" id="totals" aria-label="Run outcomes"></section>
+<div class="pair" id="throughput"><section class="panel" id="generation"></section><section class="panel" id="embedding"></section></div>
+<section class="panel" id="measurements"></section>
+<section class="panel" id="quality"></section>
+<section class="panel" id="decision-quality" hidden></section>
+<section class="panel" id="image-decisions" hidden></section>
+<section class="panel" id="shortlist" hidden></section>
+<section class="panel" id="outcomes"></section>
+<section class="panel" id="resources"></section>
+<section class="panel" id="comparison"></section>
+<section class="panel" id="prompt-comparison" hidden></section>
+<section class="panel" id="evidence"></section>
+</main>
+<script>
+"use strict";
+const runs = /*BENCHMARK_DATA*/;
+const promptPairs = /*PAIR_DATA*/;
+const byId = id => document.getElementById(id);
+function element(tag, value, className) {
+  const node=document.createElement(tag);
+  if (value !== undefined) node.textContent=value;
+  if (className) node.className=className;
+  return node;
+}
+function replace(id,...items) { byId(id).replaceChildren(...items); }
+const metricHints = {
+  "Context": "The number of tokens the model can hold at once, including the prompt and answer. A token is a piece of a word.",
+  "Placement": "Where inference runs. CPU uses system memory, GPU uses the graphics device, and hybrid splits work between them.",
+  "Prompt profile": "Zero-shot uses the task alone. Few-shot adds worked examples. Paired quality sends both prompts, zero-shot first, for each question.",
+  "Run phase": "The first request runs after loading a worker. A resident repeat keeps the model loaded. An independent repeat loads a fresh worker.",
+  "Speed tests": "Extra throughput and latency workloads, with their own repeats. Quality still records individual answer timings.",
+  "Quality scope": "Quick uses 16 fixed questions. Full uses all 48. Quick → Full screens with Quick and continues the JSON and programming leaders. Embedding quality uses a fixed retrieval suite. Both runs 32 text and 16 image decisions with one load.",
+  "Workload": "The fixed test input and action, such as a short prompt, a long prompt, or a batch of texts to embed.",
+  "Repeat": "One timed execution of the same workload. The median is the middle result, and the range shows the fastest and slowest values.",
+  "CPU threads": "The number of CPU threads the runtime can use for inference.",
+  "Batch": "The maximum number of input tokens the runtime handles together.",
+  "Output tokens": "The number of tokens generated in a measured answer. The configured output limit sets the maximum.",
+  "Programming tokens": "The maximum answer length, in tokens, for each programming quality question.",
+  "Answer token limit": "The maximum number of tokens the model can generate for one standard question or performance prompt.",
+  "Consecutive repeats": "How many timed repeats share one loaded worker.",
+  "Independent repeats": "How many timed repeats each start by loading a fresh worker.",
+  "Timeout": "The time limit for loading a worker or completing one inference request.",
+  "RAM reserve": "How much system RAM the benchmark tries to leave available for the operating system.",
+  "VRAM reserve": "How much graphics memory the benchmark tries to leave available for the display and other apps.",
+  "GPU layers": "In hybrid mode, Auto estimates a layer count per model using available VRAM. A manual number sets the requested count.",
+  "Prompt tokens": "The number of input tokens reported by the runtime for that request.",
+  "Prompt tok/s": "How quickly the model processes the input prompt, in tokens per second.",
+  "Decode tok/s": "How quickly the model writes its answer once generation begins, in tokens per second.",
+  "Decode tok/min": "Output-writing speed in tokens per minute. This is the per-second speed multiplied by 60.",
+  "Latency": "Total elapsed time for one request.",
+  "TTFT": "Time to first token. How long you wait before the first part of the answer appears.",
+  "Texts/s": "How many input texts the embedding model converts into vectors each second.",
+  "Input tok/s": "How many input tokens the embedding model processes each second.",
+  "Dimensions": "The number of values in each embedding vector.",
+  "Stop": "Why an answer ended. EOS means the model ended it. Limit means it used the full output allowance.",
+  "Short-prompt decode": "How fast the model writes its answer after reading the short test prompt. This is output speed in tokens per second.",
+  "Long-prompt decode": "How fast the model writes its answer after reading a longer test prompt. The time spent reading that prompt is measured separately.",
+  "Short-prompt time to first token": "How long a short request takes to show the first part of the answer.",
+  "Batch throughput": "How many texts the model embeds per second when given several together.",
+  "Single-text latency": "How long it takes to embed one text.",
+  "Worker load time": "How long it takes the runtime to load the model and become ready.",
+  "Peak worker RSS": "The highest amount of physical RAM observed in the benchmark worker process.",
+  "Peak device VRAM used": "The highest total graphics memory use observed on the device. It includes the display and other apps.",
+  "Strict generation quality": "The share of quality questions that pass all configured checks, including the requested format where the suite verifies it. For example, 13 of 48 passes is about 27%. Correct JSON inside Markdown still fails a bare-JSON task.",
+  "Strict programming quality": "The share of programming questions that meet the requested format and pass every test case. Comment counts do not affect the score.",
+  "Embedding mean reciprocal rank": "MRR rewards finding the correct document near the top. Rank 1 scores 1, rank 2 scores 0.5, and the report averages those values.",
+  "Recall@3": "The share of retrieval queries for which the correct document appears in the first three results."
+};
+function hinted(tag, name, key=name) {
+  const node=element(tag,name);
+  if(metricHints[key]) node.title=metricHints[key];
+  return node;
+}
+function metricGuide() {
+  const guide=element("details");
+  guide.append(element("summary","Metric and settings guide"));
+  const grid=element("dl",undefined,"metric-definitions");
+  for(const [name,meaning] of Object.entries(metricHints)) {
+    const term=element("div");
+    term.append(element("dt",name),element("dd",meaning));
+    grid.appendChild(term);
+  }
+  guide.appendChild(grid);
+  return guide;
+}
+function testLink(ref) {
+  if(!ref) return "—";
+  const link=element("a",ref.id,"test-link");
+  link.href="#"+ref.id;
+  link.title=ref.model+" · "+ref.file+" "+ref.pointer;
+  link.addEventListener("click",()=>revealTest(ref.id));
+  return link;
+}
+function revealTest(identifier) {
+  if(!/^[QPED]-[A-F0-9]{16}$/.test(identifier)) return;
+  const target=byId(identifier);
+  if(!target) return;
+  for(let node=target;node;node=node.parentElement) {
+    if(node.tagName==="DETAILS") node.open=true;
+  }
+  target.scrollIntoView({block:"start"});
+}
+function referenceBlock(ref) {
+  const row=element("div",undefined,"test-reference");
+  const input=element("input");
+  input.type="text";
+  input.value=ref.id;
+  input.readOnly=true;
+  input.size=ref.id.length;
+  input.setAttribute("aria-label","Test ID");
+  const copy=element("button","Copy ID");
+  copy.type="button";
+  copy.addEventListener("click",async()=>{
+    try {
+      await navigator.clipboard.writeText(ref.id);
+      copy.textContent="Copied";
+    } catch {
+      input.focus();
+      input.select();
+      copy.textContent="ID selected";
+    }
+  });
+  const source=element("div",ref.file+" · "+ref.pointer,"small muted mono");
+  row.append(input,copy,element("span",ref.model,"small muted mono"),source);
+  return row;
+}
+function caseResult(entry) {
+  const status=entry.executed===false?"Skipped":entry.passed?"Passed":"Failed";
+  let reason=entry.reason;
+  if(entry.category==="extraction"&&entry.review?.kind==="Correct JSON content"&&!entry.json) {
+    reason="JSON fields and values are correct. The full response fails the bare-JSON format check.";
+  } else if(entry.category==="extraction"&&reason==="invalid JSON") {
+    reason="The full response could not be read as JSON.";
+  }
+  return status+(reason?" · "+reason:"")+(entry.complete_code_at_limit?" · complete code passed before the output cap":"");
+}
+function originalResult(entry) {
+  const grade=entry.original_grade;
+  return grade ? (grade.passed?"Passed":"Failed")+(grade.reason?" · "+grade.reason:"") : "";
+}
+function checkSummary(entry) {
+  const checks=[];
+  if(typeof entry.content_passed==="boolean") checks.push("Content check "+(entry.content_passed?"passed":"failed"));
+  if(typeof entry.format_passed==="boolean") checks.push("Bare JSON object "+(entry.format_passed?"yes":"no"));
+  if(entry.valid_code_blocks?.length) checks.push("Passing code blocks "+entry.valid_code_blocks.join(", "));
+  return checks.join(" · ");
+}
+function timingSummary(entry) {
+  if(!Number.isFinite(entry.prompt_tokens)) return "";
+  const parts=[entry.prompt_tokens+" prompt tokens"];
+  if(Number.isFinite(entry.output_tokens)) parts.push(entry.output_tokens+" output tokens");
+  if(Number.isFinite(entry.prompt_eval_s)) parts.push("prompt processing "+secs(entry.prompt_eval_s));
+  if(Number.isFinite(entry.ttft_s)) parts.push("first token "+secs(entry.ttft_s));
+  if(Number.isFinite(entry.decode_s)) parts.push("decode "+secs(entry.decode_s));
+  if(Number.isFinite(entry.latency_s)) parts.push("request "+secs(entry.latency_s));
+  return parts.join(" · ");
+}
+
+const gib = value => value == null ? "—" : (value / 1073741824).toFixed(2) + " GiB";
+const fmt = value => Number.isFinite(value) ? Number(value).toLocaleString("en",{maximumFractionDigits:2}) : "—";
+const secs = value => Number.isFinite(value) ? fmt(value) + " s" : "—";
+const rate = (a,b) => b ? a+"/"+b : "—";
+const mode = run => run.settings.mode.toUpperCase();
+const profileOf = run => run.settings.quality_profile??(run.settings.few_shot?"few-shot-v1":"zero-shot");
+const profileName = profile => profile==="paired"?"Paired quality":profile?.startsWith("few-shot")?"Few-shot":"Zero-shot";
+const hasGeneration = run => run.models.some(model=>model.metadata.task==="generation");
+const runProfile = run => run.settings.quality===false?"Quality off":
+  run.settings.quality_scope==="both"?"Text + image decisions":run.settings.quality_scope==="image"?"Image decisions":hasGeneration(run)?profileName(profileOf(run)):run.models.some(model=>model.metadata.task==="decision")?"Decision quality":"Retrieval quality";
+const scopeName = scope => scope==="both"?"Text + image decisions":scope==="image"?"Image decisions":scope==="shortlist"?"Quick → Full":scope==="quick"?"Quick screening":"Full suite";
+const qualityScopes = [
+  ["All quality",()=>true],["JSON extraction",c=>c.category==="extraction"],
+  ["Short reasoning",c=>c.category==="reasoning"],["Answers from a passage",c=>c.category==="grounded"],
+  ["Instruction following",c=>c.category==="instructions"],["All programming",c=>c.category.startsWith("programming-")],
+  ["Writing code",c=>c.category==="programming-writing"],["Tracing code",c=>c.category==="programming-tracing"],
+  ["Repairing code",c=>c.category==="programming-repair"],
+];
+const dash = value => value ?? "—";
+function median(values) {
+  const sorted=values.filter(Number.isFinite).sort((a,b)=>a-b);
+  if (!sorted.length) return undefined;
+  const mid=Math.floor(sorted.length/2);
+  return sorted.length%2 ? sorted[mid] : (sorted[mid-1]+sorted[mid])/2;
+}
+function options(id,values) {
+  for (const value of ["All",...new Set(values)]) byId(id).appendChild(element("option",String(value)));
+}
+options("host",runs.map(run=>run.hardware.host));
+options("mode",runs.map(mode));
+options("context",runs.map(run=>run.settings.context));
+options("task",["generation","embedding","decision"]);
+const phases={"first_on_worker":"First on worker","resident":"Model resident","independent":"Fresh worker repeat"};
+options("phase",Object.values(phases));
+const phaseMatches = row => byId("phase").value==="All"||byId("phase").value===phases[row.phase];
+function matched(run) {
+  return ["host","mode","context"].every((key)=> {
+    const value=byId(key).value;
+    const candidate={host:run.hardware.host,mode:mode(run),context:String(run.settings.context)}[key];
+    return value==="All"||value===candidate;
+  });
+}
+function selected() {
+  const task=byId("task").value;
+  return runs.filter(matched).flatMap(run=>run.models.filter(m=>task==="All"||m.metadata.task===task).map(m=>({run,m})));
+}
+function table(headers,rows) {
+  const outer=element("div",undefined,"table"), t=element("table"), h=element("thead"), b=element("tbody");
+  const heading=element("tr");
+  for (const title of headers) heading.appendChild(hinted("th",title));
+  h.appendChild(heading);
+  for (const row of rows) {
+    const tr=element("tr");
+    for (const value of row) {
+      const td=element("td");
+      td.append(value instanceof Node ? value : String(dash(value)));
+      tr.appendChild(td);
+    }
+    b.appendChild(tr);
+  }
+  t.append(h,b);
+  outer.appendChild(t);
+  return outer;
+}
+function graphs(rows,task) {
+  const key=task==="generation"?"decode_tps":"texts_per_s";
+  const unit=task==="generation"?"tokens/s":"texts/s";
+  const title=task==="generation"?"Generation throughput":"Embedding throughput";
+  const panel=element("div");
+  panel.append(element("h2",title),element("p","Median and range by run file, model, and workload for the selected run phases.","muted small"));
+  const balls=[];
+  for(const {run,m} of rows.filter(row=>row.m.metadata.task===task)) {
+    for(const workload of new Set(m.runs.map(result=>result.workload))) {
+      const used=m.runs.filter(result=>result.workload===workload && result.status!=="skipped" && phaseMatches(result));
+      const value=median(used.map(result=>result[key]));
+      if(Number.isFinite(value)) balls.push({label:m.metadata.id+" · "+run.hardware.host+" · "+workload+" · "+run.settings.context+" ctx · "+runProfile(run),value,count:used.length,
+        min:Math.min(...used.map(result=>result[key]).filter(Number.isFinite)),
+        max:Math.max(...used.map(result=>result[key]).filter(Number.isFinite))});
+    }
+  }
+  const max=Math.max(0,...balls.map(ball=>ball.value));
+  for (const ball of balls) {
+    const bar=element("div",undefined,"bar"), title=element("div",undefined,"bar-title");
+    const track=element("div",undefined,"track"), fill=element("div",undefined,"fill");
+    title.append(element("span",ball.label),element("strong",fmt(ball.value)+" "+unit+" · "+ball.count+" run"+(ball.count===1?"":"s")+
+      (ball.count>1?" · range "+fmt(ball.min)+"–"+fmt(ball.max):"")));
+    fill.style.width=(max ? ball.value/max*100 : 0)+"%";
+    track.appendChild(fill);
+    bar.append(title,track);
+    panel.appendChild(bar);
+  }
+  if (!balls.length) panel.appendChild(element("p","No measurements for this selection.","muted"));
+  return panel;
+}
+const perfHeaders=["Test ID","PC","Model file","Context","Placement","Prompt profile","Workload","Run","Phase","Latency","TTFT","Prompt tokens","Output tokens","Prompt tok/s","Decode tok/s","Decode tok/min","Texts/s","Input tok/s","Dimensions","Stop","Status","Reason"];
+function perfRows(rows, links=false) {
+  return rows.flatMap(({run,m})=>m.runs.filter(phaseMatches).map(r=>[
+    links?testLink(r.test_ref):r.test_ref?.id,run.hardware.host,m.metadata.id,run.settings.context,mode(run),runProfile(run),r.workload,r.repeat,r.phase,
+    secs(r.latency_s),secs(r.ttft_s),r.prompt_tokens,r.output_tokens,fmt(r.prompt_tps),fmt(r.decode_tps),
+    fmt(r.decode_tpm),fmt(r.texts_per_s),fmt(r.input_tps),r.dimensions,r.stop_reason,r.status??"completed",r.reason]));
+}
+function qualities(rows) {
+  const panel=element("div");
+  panel.append(element("h2","Quality"),element("p",metricHints["Strict generation quality"],"muted small"));
+  let count=0;
+  for (const {run,m} of rows.filter(row=>row.m.quality&&row.m.metadata.task!=="decision")) {
+    count++;
+    const q=m.quality;
+    const group=element("details");
+    const label=run.hardware.host+" · "+m.metadata.id+" · ";
+    if(q.error&&!Array.isArray(q.cases)) {
+      group.append(element("summary",label+"unavailable"),element("p",q.error));
+    } else if(Array.isArray(q.cases)) {
+      if(q.prompt_profile==="paired") {
+        const [zero,few]=q.profiles;
+        group.append(element("summary",label+"paired quality · "+rate(q.executed,q.total)+" attempts executed"));
+        const attemptRows=[zero,few].map(profile=>{
+          const subset=q.cases.filter(c=>c.profile===profile);
+          const code=subset.filter(c=>c.code!=null);
+          const comments=code.reduce((n,c)=>n+c.code.comments,0);
+          return [profileName(profile),rate(subset.filter(c=>c.passed).length,q.questions),
+            rate(subset.filter(c=>c.executed).length,q.questions),subset.filter(c=>c.stop_reason==="limit").length,
+            comments,fmt(code.length?comments/code.length:undefined)];
+        });
+        group.append(element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · examples "+few+" · temperature "+q.decoding.temperature+
+          " · seed "+q.decoding.seed+" · prompt cache "+(q.decoding.cache_prompt?"on":"off"),"muted small"),
+          table(["Prompt","Strict passes","Executed","Hit output cap","Comment lines","Mean comments per extractable answer"],attemptRows));
+        if(q.error) group.append(element("p",q.error,"muted small"));
+        panel.append(group);
+        continue;
+      }
+      const categories={};
+      const isCode=c=>c.category==="programming-writing"||c.category==="programming-repair";
+      const code=q.cases.filter(c=>isCode(c)&&c.code!=null);
+      const codeTotal=code.reduce((sum,c)=>sum+c.code.comments,0);
+      for(const row of q.cases) (categories[row.category]??=[]).push(row);
+      const program=q.cases.filter(c=>c.category.startsWith("programming-"));
+      const general=q.cases.filter(c=>!c.category.startsWith("programming-"));
+      const programming=q.programming_questions??16;
+      group.append(element("summary",label+"strict pass "+rate(q.passed,q.total)+" · general "+rate(general.filter(c=>c.passed).length,q.total-programming)+" · programming "+rate(program.filter(c=>c.passed).length,programming)),
+        element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · executed "+rate(q.executed,q.total)+" · comment lines "+codeTotal+
+          " total, "+fmt(code.length?codeTotal/code.length:undefined)+" average ("+code.length+" extractable answers)","muted small"),
+        table(["Area","Strict pass","Checked details"],Object.entries(categories).map(([category,cases])=>{
+          let detail="";
+          if(category==="instructions") detail="Constraints: "+rate(cases.reduce((n,c)=>n+(c.constraints_passed??0),0),cases.reduce((n,c)=>n+(c.constraints??0),0));
+          if(category==="extraction") detail="JSON: "+rate(cases.filter(c=>c.json).length,cases.length)+" · schema: "+rate(cases.filter(c=>c.schema).length,cases.length)+" · fields: "+rate(cases.reduce((n,c)=>n+(c.fields_passed??0),0),cases.reduce((n,c)=>n+(c.fields??0),0));
+          if(category==="grounded") detail="Correct abstention: "+rate(cases.filter(c=>c.answerable===false&&c.abstained).length,cases.filter(c=>c.answerable===false).length)+" · false abstention: "+rate(cases.filter(c=>c.answerable&&c.abstained).length,cases.filter(c=>c.answerable).length);
+          return [category,rate(cases.filter(c=>c.passed).length,cases.length),detail];
+        })),
+        table(["Case","Test ID","Area","Result","Checks passed","Comment lines","Nonblank lines","Answer"],q.cases.map(c=>{
+          const answer=element("details");
+          if(c.output!==undefined) answer.append(element("summary","View"),element("pre",c.output));
+          const checks=Array.isArray(c.checks)?rate(c.checks.filter(row=>row.passed).length,c.checks.length):"—";
+          return [c.id,testLink(c.test_ref),c.category,caseResult(c),checks,c.code?.comments,c.code?.nonblank_lines,answer];
+        })));
+    } else {
+      group.append(element("summary",label+"MRR "+fmt(q.mrr)+" · Recall@3 "+fmt(q.recall_at_3)),
+        element("p",q.suite+" · "+q.cases+" queries · "+q.document_count+" documents · ranks "+q.ranks.join(", "),"muted small"));
+    }
+    if(q.error&&Array.isArray(q.cases)) group.appendChild(element("p",q.error,"muted small"));
+    panel.appendChild(group);
+  }
+  if (!count) panel.appendChild(element("p","No quality results for this selection.","muted"));
+  return panel;
+}
+function mean(values) {
+  const measured=values.filter(Number.isFinite);
+  return measured.length ? measured.reduce((sum,n)=>sum+n,0)/measured.length : undefined;
+}
+function decisionPanel(rows, image=false) {
+  const section=element("div");
+  section.append(element("h2",image?"Image decisions":"Decision quality"));
+  if(image) section.append(element("p","Sixteen synthetic images test color and shape recognition, counting, and relative position. Request latency includes image encoding and option scoring.","muted"));
+  section.append(element("p","Accuracy counts correct options out of all planned questions. Probability coverage shows how many cases returned scores. Brier score and log loss measure probability error, with lower values better. Request latency was measured while answering the quality questions.","muted"));
+  const scored=rows.filter(({quality})=>Array.isArray(quality?.cases));
+  const cohorts=new Map();
+  for(const entry of scored) {
+    const {run,m,quality:q}=entry;
+    const key=JSON.stringify([run.hardware.host,run.hardware.cpu,run.hardware.os,run.settings.gpu?.name,
+      run.settings.mode,run.settings.context,run.settings.threads,run.settings.batch,run.runtime,q.suite,q.scope,m.projector_sha256]);
+    if(!cohorts.has(key)) cohorts.set(key,[]);
+    cohorts.get(key).push(entry);
+  }
+  for(const entries of cohorts.values()) {
+    if(entries.length<2) continue;
+    const {run,quality}=entries[0];
+    const chart=element("section",undefined,"comparison-chart comparison-group");
+    chart.append(element("h3","Decision accuracy · "+scopeName(quality.scope)+" · "+mode(run)+" · "+run.hardware.host));
+    for(const {m:entry,quality:q} of [...entries].sort((a,b)=>b.quality.passed-a.quality.passed)) {
+      const {passed,total}=q, bar=element("div",undefined,"bar");
+      const title=element("div",undefined,"bar-title"), track=element("div",undefined,"track");
+      const fill=element("div",undefined,"fill");
+      title.append(element("span",entry.metadata.id),element("strong",rate(passed,total)));
+      fill.style.width=(total?100*passed/total:0)+"%";
+      track.append(fill); bar.append(title,track); chart.append(bar);
+    }
+    section.append(chart);
+  }
+  if(scored.length) section.append(table(
+    ["Model","Computer / placement",image?"Vision projector":"Suite","Correct / planned","Answered","Probability coverage","Brier score","Log loss","Median latency","95th-percentile latency"],
+    scored.map(({run,m,quality:q})=>{
+      return [m.metadata.id,run.hardware.host+" · "+mode(run)+" · "+run.settings.context+" ctx",
+        image?m.metadata.vision_projector?.name:scopeName(q.scope)+" · "+q.decision_backend,rate(q.passed,q.total),rate(q.executed,q.total),
+        rate(q.cases.filter(c=>c.probabilities).length,q.total),fmt(mean(q.cases.map(c=>c.brier))),
+        fmt(mean(q.cases.map(c=>c.log_loss))),secs(q.p50_s),secs(q.p95_s)];
+    })
+  ));
+  for(const {m,quality:q} of rows) {
+    if(q?.error || (m.reason&&!Array.isArray(q?.cases))) {
+      section.append(element("p",m.metadata.id+" · "+(q?.error??m.reason),"muted"));
+    }
+    if(!Array.isArray(q?.cases)) continue;
+    const scope=element("details");
+    scope.append(element("summary",m.metadata.id+" · "+scopeName(q.scope)+" · cases by category"),
+      table(["Category","Correct","Answered","Cases"],[...new Set(q.cases.map(c=>c.category))].map(category=>{
+        const cases=q.cases.filter(c=>c.category===category);
+        return [category,cases.filter(c=>c.passed).length,cases.filter(c=>c.executed).length,cases.length];
+      })),
+      table(["Case","Test ID","Expected","Selected","Result"],q.cases.map(c=>
+        [c.id,testLink(c.test_ref),c.expected,c.selected,caseResult(c)])));
+    section.append(scope);
+  }
+  if(!scored.length) section.append(element("p","No decision quality cases were scored.","muted"));
+  return section;
+}
+function shortlistPanel(runs) {
+  const section=element("div");
+  section.append(element("h2","Quick screening and finalists"),
+    element("p","The highest strict score in each category and prompt profile advances, including ties. Ranking requires a scored answer for every Quick question in that category and profile. Finalists reuse their Quick results in the full suite.","muted"));
+  for(const run of runs) {
+    const data=run.shortlist;
+    section.append(element("h3",run.hardware.host+" · "+mode(run)+" · "+run.settings.context+" context · "+run.started_utc));
+    if(!data) {
+      section.append(element("p","Quick screening stopped before finalists were selected.","muted"));
+      continue;
+    }
+    section.append(table(["Category","Prompt","Top Quick score","Models eligible","Advanced"],
+      data.rankings.map(row=>[row.category,profileName(row.profile),row.score==null?"—":rate(row.score,row.total),
+        row.eligible,row.leaders.join(", ")||"—"])));
+    const models=run.models.filter(m=>Object.hasOwn(data.finalists,m.metadata.id));
+    if(models.length) section.append(table(["Finalist","Full suite status","Quick results reused","Full attempts scored"],
+      models.map(m=>[m.metadata.id,data.finalists[m.metadata.id],m.quality?.reused_attempts,
+        m.quality?.scope==="full"?rate(m.quality.executed,m.quality.total):"—"])));
+  }
+  return section;
+}
+let chartPainters=[];
+function redrawCharts() {
+  for(const draw of chartPainters) draw();
+}
+function resources(rows) {
+  const panel=element("div");
+  panel.appendChild(element("h2","Resource timeline"));
+  const workers=rows.flatMap(({run,m})=>m.workers.map((worker,i)=>({run,m,worker,i})));
+  if(!workers.length) return panel;
+  const label=element("label","Worker");
+  const select=element("select");
+  for (const {run,m,i} of workers) select.appendChild(element("option",run.hardware.host+" · "+m.metadata.id+" · Worker "+(i+1)));
+  label.appendChild(select);
+  const meta=element("p",undefined,"muted small");
+  const canvas=element("canvas");
+  canvas.width=1000; canvas.height=250;
+  canvas.setAttribute("role","img");
+  canvas.setAttribute("aria-label","Worker RSS, system available RAM, and device VRAM used, in GiB, over seconds");
+  panel.append(label,meta,canvas);
+  const draw=()=>{
+    const {worker}=workers[select.selectedIndex];
+    const samples=worker.telemetry??[];
+    const peak=Math.max(0,...samples.map(s=>s.rss_bytes??0));
+    const min=samples.length?Math.min(...samples.map(s=>s.ram_available_bytes)):undefined;
+    const vram=Math.max(0,...samples.map(s=>s.vram_used_bytes??0));
+    const systemPeak=Math.max(...samples.map(s=>s.system_cpu_percent).filter(Number.isFinite));
+    meta.textContent="Load "+secs(worker.load_s)+" · Worker RSS peak "+gib(peak||undefined)+" · Lowest available RAM "+gib(min)+
+      " · Peak system CPU "+(Number.isFinite(systemPeak)?fmt(systemPeak)+"%":"unavailable")+
+      " · Teal: available RAM · Violet: worker RSS"+(vram?" · Orange: device VRAM used (peak "+gib(vram)+")":"");
+    const ctx=canvas.getContext("2d");
+    const palette=getComputedStyle(document.documentElement);
+    const color=name=>palette.getPropertyValue("--"+name).trim();
+    ctx.clearRect(0,0,1000,250);
+    const top=Math.max(1,...samples.flatMap(s=>[s.ram_available_bytes,s.rss_bytes??0,s.vram_used_bytes??0]))/1073741824;
+    const last=Math.max(1,...samples.map(s=>s.seconds));
+    const x=t=>60+t/last*905,y=v=>203-v/top*174;
+    ctx.font="13px system-ui";
+    for(let i=0;i<5;i++){
+      const n=top*i/4;
+      ctx.fillStyle=color("muted");
+      ctx.fillText(fmt(n),10,y(n)+4);
+      ctx.strokeStyle=color("line");
+      ctx.beginPath();ctx.moveTo(60,y(n));ctx.lineTo(965,y(n));ctx.stroke();
+      ctx.fillText(fmt(last*i/4)+" s",x(last*i/4)-6,230);
+    }
+    for(const [key,tone] of [["ram_available_bytes","teal"],["rss_bytes","violet"],["vram_used_bytes","orange"]]){
+      ctx.beginPath();ctx.strokeStyle=color(tone);ctx.lineWidth=2;let first=true;
+      for(const sample of samples){
+        if(!Number.isFinite(sample[key])) continue;
+        const point=[x(sample.seconds),y(sample[key]/1073741824)];
+        if(first){ctx.moveTo(...point);first=false;}else ctx.lineTo(...point);
+      }
+      ctx.stroke();
+    }
+  };
+  select.addEventListener("change",draw);
+  chartPainters.push(draw);
+  draw();
+  return panel;
+}
+const comparisonMetrics = [
+  ["Fastest text generation","Short-prompt decode","tokens/s",true,
+    runs=>median(runs.filter(r=>r.workload==="generation-short").map(r=>r.decode_tps))],
+  ["Fastest long-prompt generation","Long-prompt decode","tokens/s",true,
+    runs=>median(runs.filter(r=>r.workload==="generation-long").map(r=>r.decode_tps))],
+  ["Most responsive generator","Short-prompt time to first token","s",false,
+    runs=>median(runs.filter(r=>r.workload==="generation-short").map(r=>r.ttft_s))],
+  ["Fastest batched embeddings","Batch throughput","texts/s",true,
+    runs=>median(runs.filter(r=>r.workload==="embedding-batch").map(r=>r.texts_per_s))],
+  ["Lowest embedding latency","Single-text latency","s",false,
+    runs=>median(runs.filter(r=>r.workload==="embedding-single").map(r=>r.latency_s))],
+  ["Fastest loading","Worker load time","s",false,
+    (_,models)=>median(models.flatMap(m=>m.workers.map(w=>w.load_s)))],
+  ["Lowest worker RAM use","Peak worker RSS","GiB",false,
+    (_,models)=>peak(models,"rss_bytes")],
+  ["Lowest device VRAM peak","Peak device VRAM used","GiB",false,
+    (_,models)=>peak(models,"vram_used_bytes")],
+  ...["zero-shot","few-shot"].flatMap(profile=>[
+    ["Highest "+profile+" answer score","Strict generation quality","%",true,
+      (_,models)=>qualityValue(models,q=>strictScore(q,profile))],
+    ["Best "+profile+" programming score","Strict programming quality","%",true,
+      (_,models)=>qualityValue(models,q=>strictScore(q,profile,true))],
+  ]),
+  ["Best retrieval score","Embedding mean reciprocal rank","MRR",true,
+    (_,models)=>qualityValue(models,q=>q.mrr)],
+];
+function peak(models, key) {
+  const values=models.flatMap(m=>m.workers.flatMap(w=>(w.telemetry??[]).map(sample=>sample[key]))).filter(Number.isFinite);
+  return values.length ? Math.max(...values)/1073741824 : undefined;
+}
+function qualityValue(models, calculate) {
+  return median(models.filter(m=>m.quality).map(m=>calculate(m.quality)));
+}
+function strictScore(q, profile, programming=false) {
+  if(!Array.isArray(q.cases)) return undefined;
+  const cases=q.cases.filter(c=>(c.profile??q.prompt_profile??"zero-shot").startsWith(profile)
+    &&(!programming||c.category.startsWith("programming-")));
+  const expected=programming?(q.programming_questions??16):(q.questions??q.total);
+  return expected&&cases.length===expected&&cases.every(c=>c.executed)
+    ? 100*cases.filter(c=>c.passed).length/expected : undefined;
+}
+function comparisonGroups(rows) {
+  const groups=new Map();
+  for(const {run,m} of rows.filter(row=>row.m.status==="completed")) {
+    const s=run.settings;
+    const task=m.metadata.task??"unknown";
+    const q=m.quality?.suite??"quality not measured";
+    const scope=m.quality?.scope??s.quality_scope??"full";
+    const key=JSON.stringify([run.hardware.host,run.hardware.cpu,run.hardware.os,s.gpu?.name,s.mode,s.context,s.batch,s.threads,s.tokens,
+      s.code_tokens??s.tokens,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
+      scope,m.quality?.grader??"grading-v1"]);
+    if(!groups.has(key)) groups.set(key,{run,q,task,scope,grader:m.quality?.grader,models:new Map()});
+    const group=groups.get(key);
+    const id=m.sha256??m.metadata.id;
+    if(!group.models.has(id)) group.models.set(id,{name:m.metadata.id,models:[]});
+    group.models.get(id).models.push(m);
+  }
+  return groups.values();
+}
+function chartField(title, labels) {
+  const field=element("label",title), select=element("select");
+  for(const name of labels) select.append(element("option",name));
+  field.append(select);
+  return [field,select];
+}
+function lineCanvas(description) {
+  const canvas=element("canvas");
+  canvas.width=960; canvas.height=250;
+  canvas.setAttribute("role","img");
+  canvas.setAttribute("aria-label",description);
+  return canvas;
+}
+const seriesHue = index => Math.round((175+index*137.5)%360);
+function seriesLabel(name,index) {
+  const label=element("span"), dot=element("span",undefined,"series-dot");
+  dot.style.setProperty("--series-hue",seriesHue(index));
+  dot.setAttribute("aria-hidden","true");
+  label.append(dot,element("span",name));
+  return label;
+}
+function drawLines(canvas, series, columns, unit, focus, top) {
+  const ctx=canvas.getContext("2d");
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const palette=getComputedStyle(document.documentElement);
+  const color=name=>palette.getPropertyValue("--"+name).trim();
+  const left=79, right=canvas.width-35, low=canvas.height-36, high=20;
+  const visible=focus<0?series:series.filter((_,index)=>index===focus);
+  const values=visible.flatMap(row=>row.values).filter(Number.isFinite);
+  top=top??Math.max(1,...values)*1.05;
+  const x=index=>columns.length===1?(left+right)/2:left+(right-left)*index/(columns.length-1);
+  const y=value=>low-(low-high)*value/top;
+  ctx.font="15px system-ui";
+  for(let i=0;i<=4;i++) {
+    const value=top*i/4;
+    ctx.fillStyle=color("muted"); ctx.textAlign="right";
+    ctx.fillText(fmt(value)+unit,left-8,y(value)+4);
+    ctx.strokeStyle=color("line"); ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(left,y(value)); ctx.lineTo(right,y(value)); ctx.stroke();
+  }
+  ctx.textAlign="center";
+  columns.forEach((column,index)=>ctx.fillText(column,x(index),low+24));
+  for(const row of visible) {
+    const index=series.indexOf(row);
+    const tone="hsl("+seriesHue(index)+",65%,"+(color("chart-lightness")||"35%")+")";
+    ctx.strokeStyle=tone; ctx.fillStyle=tone; ctx.lineWidth=focus<0?2:4;
+    ctx.beginPath();
+    row.values.forEach((value,i)=>{
+      if(!Number.isFinite(value)) return;
+      if(i>0&&Number.isFinite(row.values[i-1])) ctx.lineTo(x(i),y(value));
+      else ctx.moveTo(x(i),y(value));
+    });
+    ctx.stroke();
+    row.values.forEach((value,i)=>{
+      if(!Number.isFinite(value)) return;
+      ctx.beginPath(); ctx.arc(x(i),y(value),focus<0?3:5,0,2*Math.PI); ctx.fill();
+    });
+  }
+}
+function repeatChart(models, task) {
+  const metrics=task==="embedding"
+    ? [["Batch throughput","embedding-batch","texts_per_s","texts/s"],["Single-text latency","embedding-single","latency_s","s"]]
+    : task==="decision"
+    ? [["Short decision latency","decision-short","latency_s","s"],["Long decision latency","decision-long","latency_s","s"]]
+    : [["Short-prompt decode","generation-short","decode_tps","tokens/s"],["Long-prompt decode","generation-long","decode_tps","tokens/s"],
+       ["Short-prompt time to first token","generation-short","ttft_s","s"]];
+  const entries=[...models.values()];
+  const [metricField,metric]=chartField("Metric",metrics.map(([name])=>name));
+  const [modelField,model]=chartField("Model",["All models",...entries.map(row=>row.name)]);
+  const graph=element("section",undefined,"comparison-chart");
+  const controls=element("div",undefined,"chart-controls");
+  controls.append(metricField,modelField);
+  const canvas=lineCanvas("Performance across benchmark repeats. Values are listed below the chart.");
+  const data=element("div");
+  graph.append(element("h3","Performance by repeat"),
+    element("p","Each line follows one model across repeats. When multiple matching runs are present, each point is their median for that repeat.","muted small"),
+    controls,canvas,data);
+  let plot;
+  const paint=()=>drawLines(canvas,...plot);
+  const update=()=>{
+    const [,workload,key,unit]=metrics[metric.selectedIndex];
+    const samples=entries.map(({models})=>models.flatMap(m=>m.runs)
+      .filter(r=>r.workload===workload&&phaseMatches(r)&&Number.isFinite(r[key])));
+    const repeats=[...new Set(samples.flatMap(list=>list.map(r=>r.repeat)))].filter(Number.isFinite).sort((a,b)=>a-b);
+    const columns=repeats.map(String);
+    const series=entries.map(({name},i)=>({name,values:repeats.map(repeat=>
+      median(samples[i].filter(r=>r.repeat===repeat).map(r=>r[key])))}));
+    plot=[series,columns,"",model.selectedIndex-1];
+    paint();
+    const shown=model.selectedIndex===0?series:[series[model.selectedIndex-1]];
+    data.replaceChildren(repeats.length?table(["Model",...columns.map(x=>"Repeat "+x+" ("+unit+")")],
+      shown.map(row=>[seriesLabel(row.name,series.indexOf(row)),...row.values.map(fmt)])):
+      element("p","No repeat measurements match this filter.","muted small"));
+  };
+  chartPainters.push(paint);
+  metric.addEventListener("change",update); model.addEventListener("change",update);
+  update();
+  return graph;
+}
+function comparisons(rows) {
+  const panel=element("div");
+  panel.append(element("h2","Model comparisons and recommendations"),
+    element("p","Models are ranked within matching computer, runtime, task and settings. Speed and latency follow the phase filter. Quality rankings require a complete suite. These recommendations apply to the workloads measured here.","muted"));
+  for (const {run,q,task,scope,grader,models} of comparisonGroups(rows)) {
+    const section=element("div",undefined,"comparison-group");
+    section.append(element("h3",run.hardware.host+" · "+task+" · "+mode(run)+" · "+run.settings.context+" context · "+q+
+      " · "+runProfile(run)+(task==="generation"? " · "+scopeName(scope)+(grader?" · "+grader:""):"")));
+    if(run.settings.speed!==false) section.append(repeatChart(models,task));
+    const grid=element("div",undefined,"pair");
+    for (const [use,title,unit,higher,calculate] of comparisonMetrics) {
+      const results=[];
+      for(const {name,models:entries} of models.values()) {
+        const value=calculate(entries.flatMap(m=>m.runs.filter(r=>phaseMatches(r)&&r.status!=="skipped")),entries);
+        if(Number.isFinite(value)) results.push({name,value});
+      }
+      if(!results.length) continue;
+      results.sort((a,b)=>(a.value-b.value)*(higher?-1:1));
+      const chart=element("div",undefined,"comparison-chart");
+      chart.append(hinted("strong",title),element("p",metricHints[title],"small muted"),
+        element("p",higher?"Higher is better":"Lower is better","small muted"));
+      const maximum=Math.max(0,...results.map(entry=>entry.value));
+      for(const entry of results) {
+        const bar=element("div",undefined,"bar"), heading=element("div",undefined,"bar-title");
+        const track=element("div",undefined,"track"), fill=element("div",undefined,"fill");
+        heading.append(element("span",entry.name),element("strong",fmt(entry.value)+" "+unit));
+        fill.style.width=(maximum?entry.value/maximum*100:0)+"%";
+        track.appendChild(fill); bar.append(heading,track); chart.append(bar);
+      }
+      const leaders=results.filter(entry=>Math.abs(entry.value-results[0].value)<1e-9);
+      let verdict=results.length===1 ? "Only measured model: " : leaders.length>1 ? "Tie: " : use+": ";
+      verdict+=leaders.map(entry=>entry.name).join(", ");
+      if ((unit==="%"||unit==="MRR") && results[0].value===0) verdict="No model scored above zero on this measure.";
+      chart.append(element("p",verdict,"small recommendation"));
+      grid.append(chart);
+    }
+    section.append(grid);panel.append(section);
+  }
+  return panel;
+}
+function caseDetails(title, pairs, ref) {
+  const card=element("details",undefined,"evidence-case");
+  card.appendChild(element("summary",title+(ref?" · "+ref.id:"")));
+  if(ref) {
+    card.id=ref.id;
+    card.appendChild(referenceBlock(ref));
+  }
+  for (const [heading,value,style] of pairs) {
+    if(value===undefined||value===null||value==="") continue;
+    card.append(element("h3",heading),element("pre",String(value),style));
+  }
+  return card;
+}
+function referenceHeading(category) {
+  return ["instructions","programming-writing","programming-repair"].includes(category)
+    ? "Grading criteria" : "Expected answer";
+}
+function evidence(rows) {
+  const panel=element("div");
+  panel.append(element("h2","Prompts, outputs, and results"),
+    element("p","Copy a test ID to refer to its exact saved response. Open a case to see its source run file and JSON location. Older speed runs stored timings only, and the report restores their known prompts.","muted"));
+  const controls=element("div",undefined,"evidence-controls");
+  const expand=element("button","Expand transcripts"), collapse=element("button","Collapse transcripts");
+  expand.addEventListener("click",()=>panel.querySelectorAll("details").forEach(item=>{item.open=true;}));
+  collapse.addEventListener("click",()=>panel.querySelectorAll("details").forEach(item=>{item.open=false;}));
+  controls.append(expand,collapse);
+  panel.appendChild(controls);
+  const findings=[];
+  for(const {run,m} of rows) {
+    const q=m.quality??{};
+    for(const c of Array.isArray(q.cases)?q.cases:[]) {
+      if(c.review) findings.push([m.metadata.id,c.id,testLink(c.test_ref),c.review.kind,c.review.note]);
+    }
+  }
+  if(findings.length) {
+    panel.append(element("h3","Grading review"),
+      element("p","These diagnostics flag correct content, format mismatches, and prompt ambiguity. The recorded strict scores are preserved."+(promptPairs.length?" See Few-shot changes for the paired results.":""),"muted"),
+      table(["Model","Case","Test ID","Finding","Reason"],findings));
+  }
+  for(const {run,m} of rows) {
+    const q=m.quality??{};
+    const group=element("details",undefined,"evidence-model");
+    group.appendChild(element("summary",m.metadata.id+" · "+run.hardware.host+" · "+mode(run)+" · "+runProfile(run)+" · "+run.started_utc));
+    if(m.metadata.task==="decision") {
+      for(const suite of [q,m.image_quality].filter(suite=>Array.isArray(suite?.cases))) {
+        group.append(element("h3",suite.scope==="image"?"Image decisions":"Decision quality"));
+        for(const c of suite.cases) {
+          const card=caseDetails("Case "+c.id+" · "+c.category+" · "+caseResult(c),[
+            ["State, question and options",c.prompt],["Rendered model input",c.model_input],
+            ["Expected option",c.expected,"expected"],["Selected option",c.selected??c.output],
+            ["Option probabilities",c.probabilities?JSON.stringify(c.probabilities,null,2):null],
+            ["Estimated option scores",c.estimated_options?.join(", ")],["Result",caseResult(c)],
+            ["Decision latency",Number.isFinite(c.latency_s)?secs(c.latency_s):null],
+          ],c.test_ref);
+          if(suite.scope==="image"&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(c.image??"")) {
+            const image=element("img");
+            image.src=c.image;
+            image.alt="Input image for case "+c.id;
+            image.width=224;
+            image.height=224;
+            image.loading="lazy";
+            card.insertBefore(image,card.querySelector("h3"));
+          }
+          group.append(card);
+        }
+      }
+    } else if(Array.isArray(q.cases)) {
+      group.appendChild(element("h3","Generation quality"));
+      for(const c of q.cases) {
+        const result=c.passed?"Passed":c.executed===false?"Skipped":"Failed";
+        const category=c.category==="reasoning"?"Short reasoning":c.category;
+        const variant=q.prompt_profile==="paired"?" · "+profileName(c.profile):"";
+        group.appendChild(caseDetails("Case "+c.id+" · "+category+variant+" · "+result+(c.review?" · "+c.review.kind:""),[
+          ["Prompt",c.prompt],["Rendered chat input",c.model_input],
+          [referenceHeading(c.category),c.reference,"expected"],["Model output",c.output||"No response captured."],
+          ["Strict result",caseResult(c)+(c.stop_reason?" · stop: "+c.stop_reason:"")],
+          ["Original grade",originalResult(c)],
+          ["Content and format checks",checkSummary(c)],["Request timings",timingSummary(c)],
+          ["Code comment lines",c.code?.comments],
+          ["Review",[c.review?.note,c.example_echo].filter(Boolean).join(" ")]
+        ],c.test_ref));
+      }
+    }
+    if(Array.isArray(q.queries)) {
+      group.appendChild(element("h3","Embedding retrieval"));
+      for(const c of q.queries) group.appendChild(caseDetails(c.prompt+" · Found at rank "+c.rank,[
+        ["Query",c.prompt],["Expected document",c.expected,"expected"],["Top retrieved documents",c.top?.join("\n")],
+        ["Result","Relevant document found at rank "+c.rank]
+      ],c.test_ref));
+    }
+    if(m.runs.length) {
+      group.appendChild(element("h3","Performance"));
+      group.appendChild(element("p","These workloads measure speed. The saved output is available for inspection.","muted small"));
+      for(const r of m.runs.filter(phaseMatches)) {
+        const measured=r.status==="skipped"?r.reason:[secs(r.latency_s),Number.isFinite(r.decode_tps)?fmt(r.decode_tps)+" tokens/s":null,
+          Number.isFinite(r.texts_per_s)?fmt(r.texts_per_s)+" texts/s":null,r.dimensions?r.dimensions+" dimensions":null].filter(Boolean).join(" · ");
+        group.appendChild(caseDetails(r.workload+" · repeat "+r.repeat+" · "+(r.status??"completed"),[
+          ["Input",r.inputs?.join("\n\n")],["Model output",r.output??r.selected??(r.workload.startsWith("generation")?"Output unavailable in this run file.":null)],
+          ["Option probabilities",r.probabilities?JSON.stringify(r.probabilities,null,2):null],
+          ["First vector values",r.vector_preview?.map(value=>value.toFixed(5)).join(", ")],["Result",measured]
+        ],r.test_ref));
+      }
+    }
+    panel.appendChild(group);
+  }
+  return panel;
+}
+
+function sideBySideCase(row) {
+  const block=element("details",undefined,"evidence-case");
+  const task=row.zero?.task??row.few?.task??row.zero?.prompt;
+  block.append(element("summary","Case "+row.id+" · "+row.category+" · "+row.change));
+  if(task) block.append(element("h3","Task"),element("pre",task));
+  if(row.reason) block.append(element("p",row.reason,"muted"));
+  const reference=row.zero?.reference??row.few?.reference;
+  if(reference) block.append(element("h3",referenceHeading(row.category)),element("pre",reference,"expected"));
+  const grid=element("div",undefined,"pair");
+  for(const [title,answer] of [["Zero-shot",row.zero],["Few-shot",row.few]]) {
+    const side=element("div",undefined,"comparison-chart");
+    side.append(element("h3",title));
+    if(!answer) {
+      side.append(element("p","No case was recorded.","muted"));
+    } else {
+      if(answer.test_ref) side.append(testLink(answer.test_ref));
+      side.append(element("p",caseResult(answer)+(answer.stop_reason==="limit"?" · output cap":""),"muted"));
+      if(answer.original_grade) side.append(element("p","Original grade · "+originalResult(answer),"muted small"));
+      if(checkSummary(answer)) side.append(element("p",checkSummary(answer),"small"));
+      if(timingSummary(answer)) side.append(element("p",timingSummary(answer),"small"));
+      if(answer.fields!==undefined) side.append(element("p","Whole response parses as JSON: "+(answer.json?"yes":"no")+
+        " · Schema: "+(answer.schema?"pass":"fail")+" · Correct fields: "+rate(answer.fields_passed,answer.fields),"small"));
+      if(Array.isArray(answer.checks)) side.append(element("p","Code checks passed: "+
+        rate(answer.checks.filter(check=>check.passed).length,answer.checks.length),"small"));
+      side.append(element("pre",answer.output||"No response captured."));
+      if(answer.review?.note) side.append(element("p",answer.review.note,"muted small"));
+      if(answer.example_echo) side.append(element("p",answer.example_echo,"muted small"));
+      if(answer.prompt) side.append(caseDetails("View prompts",[
+        ["Prompt",answer.prompt],["Rendered chat input",answer.model_input],
+      ]));
+    }
+    grid.append(side);
+  }
+  block.append(grid);
+  return block;
+}
+function pairedStats(cases) {
+  const scored=cases.filter(row=>row.change!=="Unscored");
+  return {
+    count:scored.length, planned:cases.length,
+    zero:scored.filter(row=>row.zero.passed).length, few:scored.filter(row=>row.few.passed).length,
+    gains:scored.filter(row=>row.change==="Fail → pass").length,
+    losses:scored.filter(row=>row.change==="Pass → fail").length,
+    checks(key) {
+      const observed=scored.filter(row=>typeof row.zero[key]==="boolean"&&typeof row.few[key]==="boolean");
+      if(!observed.length) return "—";
+      return rate(observed.filter(row=>row.zero[key]).length,observed.length)+" → "+
+        rate(observed.filter(row=>row.few[key]).length,observed.length);
+    },
+    extra(key) {
+      return median(scored.filter(row=>Number.isFinite(row.zero[key])&&Number.isFinite(row.few[key]))
+        .map(row=>row.few[key]-row.zero[key]));
+    },
+  };
+}
+function changeBar(value,total,loss=false) {
+  const bar=element("span",undefined,"change-bar"+(loss?" loss":""));
+  const track=element("span",undefined,"track"), fill=element("span",undefined,"fill");
+  fill.style.width=(total?100*value/total:0)+"%";
+  track.setAttribute("aria-hidden","true");
+  track.append(fill); bar.append(element("span",String(value)),track);
+  return bar;
+}
+function qualityChart(pairs) {
+  const group=element("section",undefined,"comparison-chart comparison-group");
+  const [areaField,area]=chartField("Quality area",qualityScopes.map(([name])=>name));
+  const names=pairs.map(pair=>pair.name);
+  const [modelField,model]=chartField("Model",["All models",...pairs.map(pair=>
+    names.filter(name=>name===pair.name).length>1 ? pair.name+" · "+pair.few_at : pair.name)]);
+  const controls=element("div",undefined,"chart-controls");
+  controls.append(areaField,modelField);
+  const canvas=lineCanvas("Strict pass rate from zero-shot to few-shot. Each line is a model.");
+  const data=element("div");
+  const first=pairs[0];
+  const caption=[first.host,first.mode.toUpperCase(),first.context+" context",scopeName(first.scope),first.grader,first.variant,
+    first.tokens!=null?first.tokens+" answer tokens":null,
+    first.code_tokens!=null?first.code_tokens+" code tokens":null].filter(Boolean).join(" · ");
+  group.append(element("h3","Strict pass rate by prompt"),element("p",caption,"muted small"),controls,canvas,data);
+  let plot;
+  const paint=()=>drawLines(canvas,...plot);
+  const update=()=>{
+    const [,filter]=qualityScopes[area.selectedIndex];
+    const stats=pairs.map(pair=>pairedStats(pair.cases.filter(filter)));
+    const series=stats.map(row=>({values:row.count?[100*row.zero/row.count,100*row.few/row.count]:[]}));
+    plot=[series,["Zero-shot","Few-shot"],"%",model.selectedIndex-1,100];
+    paint();
+    const signed=(n,suffix="")=>Number.isFinite(n)?(n>0?"+":"")+fmt(n)+suffix:"—";
+    const rows=stats.map((row,index)=>({row,index})).filter(({index})=>model.selectedIndex===0||model.selectedIndex===index+1);
+    data.replaceChildren(table(["Model","Scored / planned","Zero-shot","Few-shot","Gains","Losses","Content passes",
+      "Bare JSON object","Δ prompt tokens","Δ prompt processing","Δ decode","Δ request"],
+      rows.map(({row,index})=>[seriesLabel(model.options[index+1].textContent,index),rate(row.count,row.planned),
+        rate(row.zero,row.count),rate(row.few,row.count),
+        changeBar(row.gains,row.count),changeBar(row.losses,row.count,true),row.checks("content_passed"),
+        row.checks("format_passed"),signed(row.extra("prompt_tokens")),signed(row.extra("prompt_eval_s")," s"),
+        signed(row.extra("decode_s")," s"),signed(row.extra("latency_s")," s")])));
+  };
+  chartPainters.push(paint);
+  area.addEventListener("change",update); model.addEventListener("change",update);
+  update();
+  return group;
+}
+function promptComparison() {
+  const visible=promptPairs.filter(pair=>["All","generation"].includes(byId("task").value)&&
+    ["host","mode","context"].every(key=>byId(key).value==="All"||
+      ({host:pair.host,mode:pair.mode.toUpperCase(),context:String(pair.context)})[key]===byId(key).value));
+  const hasQuality=selected().some(({m})=>m.metadata.task!=="decision"&&Array.isArray(m.quality?.cases));
+  byId("prompt-comparison").hidden=!visible.length&&!hasQuality;
+  byId("few-shot-link").hidden=!visible.length&&!hasQuality;
+  const panel=element("div");
+  if(!visible.length) {
+    panel.append(element("h2","What changed with examples"),
+      element("p","No matched prompt pairs for this selection. The example effect requires a paired run or matching zero-shot and few-shot files.","muted"));
+    return panel;
+  }
+  panel.append(element("h2","What changed with examples"),
+    element("p","Each line compares the same questions on the same model. Strict rates use only pairs with two scored answers. Gains and losses count strict pass transitions. Content checks can recognize correct values inside a JSON block or a labeled short answer. Timing and token changes are median per-question differences. The revised grader can credit a complete passing code block when the trailing explanation hits the output cap. Skipped and missing attempts appear in coverage.","muted"));
+  const cohorts=new Map();
+  for(const pair of visible) {
+    const key=JSON.stringify(pair.cohort);
+    if(!cohorts.has(key)) cohorts.set(key,[]);
+    cohorts.get(key).push(pair);
+  }
+  for(const cohort of cohorts.values()) panel.append(qualityChart(cohort));
+  for (const pair of visible) {
+    const details=element("details",undefined,"evidence-model");
+    details.append(element("summary",pair.name+" · "+pair.host+" · "+pair.mode.toUpperCase()+" · "+pair.context+" context"));
+    details.append(table(["Area","Zero-shot passes","Few-shot passes","Fail → pass","Pass → fail","Partial gains","Partial losses","Mixed partial",
+      "Unscored","Output-cap stops (zero → few)"],
+      qualityScopes.map(([name,filter])=>{
+        const cases=pair.cases.filter(filter);
+        const scored=cases.filter(c=>c.change!=="Unscored");
+        const changes=label=>cases.filter(c=>c.change===label).length;
+        return [name,rate(scored.filter(c=>c.zero.passed).length,scored.length),
+          rate(scored.filter(c=>c.few.passed).length,scored.length),
+          changes("Fail → pass"),changes("Pass → fail"),changes("Partial improvement"),
+          changes("Partial regression"),changes("Mixed partial changes"),changes("Unscored"),
+          cases.filter(c=>c.zero?.stop_reason==="limit").length+" → "+cases.filter(c=>c.few?.stop_reason==="limit").length];
+      })));
+    const echoed=pair.cases.filter(row=>row.few?.example_echo).length;
+    if(echoed) details.append(element("p",echoed+" failed few-shot answer"+(echoed===1?" matches":"s match")+" a worked example.","muted small"));
+    const changed=pair.cases.filter(row=>!["Still failed","Still passed"].includes(row.change));
+    const remaining=pair.cases.filter(row=>["Still failed","Still passed"].includes(row.change)&&!row.few?.example_echo);
+    changed.push(...pair.cases.filter(row=>["Still failed","Still passed"].includes(row.change)&&row.few?.example_echo));
+    details.append(element("h3","Changed and unscored cases"));
+    if(!changed.length) details.append(element("p","No outcome or partial-check changes.","muted"));
+    for(const row of changed) details.append(sideBySideCase(row));
+    if(remaining.length) {
+      const other=element("details");
+      other.append(element("summary","Other paired cases ("+remaining.length+")"));
+      for(const row of remaining) other.append(sideBySideCase(row));
+      details.append(other);
+    }
+    panel.append(details);
+  }
+  return panel;
+}
+
+function runSettings(settings, generation) {
+  const block=element("details");
+  block.appendChild(element("summary","Run settings explained"));
+  const values=[
+    ["Placement",settings.mode?.toUpperCase()],["Context",settings.context],
+    ["Batch",settings.batch],["CPU threads",settings.threads],["Answer token limit",generation?settings.tokens:null],
+    ["Programming tokens",generation?settings.code_tokens??settings.tokens:null],["RAM reserve",gib(settings.reserve_bytes)],
+    ["VRAM reserve",settings.gpu_reserve_bytes&&settings.mode!=="cpu"?gib(settings.gpu_reserve_bytes):null],
+    ["GPU layers",settings.mode==="hybrid"?(settings.gpu_layers==="auto"?"Auto per model":settings.gpu_layers):null],
+    ["Speed tests",settings.speed===false?"Off":"On"],
+    ["Quality scope",settings.quality===false?null:scopeName(settings.quality_scope)],
+    ["Consecutive repeats",settings.speed===false?null:settings.consecutive],
+    ["Independent repeats",settings.speed===false?null:settings.independent],
+    ["Timeout",secs(settings.timeout)],["Prompt profile",!generation?null:settings.quality===false?
+      "Quality off":profileName(settings.quality_profile??(settings.few_shot?"few-shot-v1":"zero-shot"))],
+  ];
+  const list=element("dl",undefined,"run-settings");
+  for(const [name,value] of values.filter(([,value])=>value!=null)) {
+    list.append(element("dt",name+" · "+value),element("dd",metricHints[name]));
+  }
+  block.appendChild(list);
+  return block;
+}
+function render() {
+  chartPainters=[];
+  const rows=selected();
+  const speed=rows.some(({run})=>run.settings.speed!==false);
+  byId("phase").parentElement.hidden=!speed;
+  byId("phase").disabled=!speed;
+  byId("export").hidden=!speed;
+  byId("export").disabled=!speed;
+  byId("throughput").hidden=!speed||rows.every(({m})=>m.metadata.task==="decision");
+  replace("stations",...runs.filter(matched).map(run=>{
+    const station=element("div",undefined,"station");
+    station.append(element("strong",run.hardware.host+" · "+run.hardware.os),
+      element("div",run.hardware.cpu+" · "+gib(run.hardware.memory.total)+" RAM","muted small"),
+      element("div",run.workload_version+" · "+run.settings.context+" context · "+mode(run)+" · "+run.settings.threads+" threads","muted small"),
+      element("div",(hasGeneration(run)?run.settings.tokens+" generation tokens · "+
+        (run.settings.code_tokens??run.settings.tokens)+" programming tokens · ":"")+runProfile(run),"muted small"),
+      element("div",run.settings.speed===false?"Speed tests off":"Speed tests on","muted small"),
+      element("div",run.runtime,"muted small"),runSettings(run.settings,hasGeneration(run)));
+    if(run.rescore) station.append(element("p","Rescored from saved answers · "+run.rescore.grader+" · "+
+      run.rescore.answers+" answers reviewed · "+run.rescore.fail_to_pass+" fail → pass · "+
+      run.rescore.pass_to_fail+" pass → fail","small recommendation"));
+    return station;
+  }));
+  replace("totals",...["completed","skipped","failed","aborted"].map(status=>{
+    const tile=element("div",undefined,"tile");
+    tile.append(element("strong",rows.filter(row=>row.m.status===status).length),element("span",status[0].toUpperCase()+status.slice(1),"muted"));
+    return tile;
+  }));
+  replace("generation",graphs(rows,"generation"));
+  replace("embedding",graphs(rows,"embedding"));
+  replace("measurements",element("h2","Speed measurements"),speed?table(perfHeaders,perfRows(rows,true)):
+    element("p",rows.length?"Speed tests were off for these runs. Quality timing is available with individual answers.":"No runs match these filters.","muted"));
+  replace("quality",qualities(rows));
+  const decisions=rows.filter(({m})=>m.metadata.task==="decision");
+  const images=decisions.filter(({run})=>["image","both"].includes(run.settings.quality_scope))
+    .map(entry=>({...entry,quality:entry.run.settings.quality_scope==="both"?entry.m.image_quality:entry.m.quality}));
+  const textDecisions=decisions.filter(({run})=>run.settings.quality_scope!=="image")
+    .map(entry=>({...entry,quality:entry.m.quality}));
+  byId("quality").hidden=!!decisions.length&&decisions.length===rows.length;
+  byId("decision-quality").hidden=byId("decision-link").hidden=!textDecisions.length;
+  byId("image-decisions").hidden=byId("image-decision-link").hidden=!images.length;
+  if(textDecisions.length) replace("decision-quality",decisionPanel(textDecisions));
+  if(images.length) replace("image-decisions",decisionPanel(images,true));
+  const screening=runs.filter(run=>matched(run)&&run.settings.quality_scope==="shortlist"&&["All","generation"].includes(byId("task").value));
+  byId("shortlist").hidden=!screening.length;
+  byId("shortlist-link").hidden=!screening.length;
+  if(screening.length) replace("shortlist",shortlistPanel(screening));
+  const fingerprints=new Map();
+  for(const {run,m} of rows) {
+    if(!m.sha256) continue;
+    if(!fingerprints.has(run)) fingerprints.set(run,new Map());
+    const hashes=fingerprints.get(run);
+    if(!hashes.has(m.sha256)) hashes.set(m.sha256,[]);
+    hashes.get(m.sha256).push(m.metadata.id);
+  }
+  replace("outcomes",element("h2","Model outcomes"),table(["PC","Model and fingerprint","Task","Disk size","Estimated RAM peak","Status","Reason"],
+    rows.map(({run,m})=>{
+      const name=element("div",m.metadata.id);
+      if(m.sha256) name.appendChild(element("div",m.sha256,"mono small muted"));
+      if(Number.isFinite(m.requested_gpu_layers)) {
+        const observed=[...new Set(m.workers.filter(w=>Number.isFinite(w.gpu_layers)).map(w=>w.gpu_layers+"/"+w.total_layers))];
+        name.append(element("div","GPU layers · requested "+m.requested_gpu_layers+
+          (observed.length?" · verified "+observed.join(", "):""),"small muted"));
+      }
+      const aliases=fingerprints.get(run)?.get(m.sha256)?.filter(id=>id!==m.metadata.id);
+      if(aliases?.length) name.appendChild(element("div","Same file contents as "+aliases.join(", "),"small muted"));
+      return [run.hardware.host,name,m.metadata.task,gib(m.metadata.size_bytes),gib(m.estimate_bytes),
+        element("span",m.status,"badge"+(m.status==="completed"?"":" bad")),m.reason];
+    })));
+  replace("resources",resources(rows));
+  replace("comparison",comparisons(rows));
+  replace("prompt-comparison",promptComparison());
+  replace("evidence",evidence(rows));
+}
+for(const id of ["host","mode","context","task","phase"]) byId(id).addEventListener("change",render);
+const themeButton=byId("theme"), root=document.documentElement;
+const updateThemeButton=()=>{themeButton.textContent=root.dataset.theme==="light"?"Dark theme":"Light theme";};
+themeButton.addEventListener("click",()=>{
+  root.dataset.theme=root.dataset.theme==="light"?"dark":"light";
+  try {localStorage.setItem("llmbench-report-theme",root.dataset.theme);} catch {}
+  updateThemeButton();
+  redrawCharts();
+});
+updateThemeButton();
+window.matchMedia("print").addEventListener("change",redrawCharts);
+byId("print").addEventListener("click",()=>window.print());
+byId("export").addEventListener("click",()=>{
+  const csv=[perfHeaders,...perfRows(selected())].map(row=>row.map(value=>{
+    let text=String(value??"");
+    if(text!=="—"&&/^[=+\-@\t\r]/.test(text)) text="'"+text;
+    return '"'+text.replaceAll('"','""')+'"';
+  }).join(",")).join("\r\n");
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  const link=element("a");link.href=url;link.download="llmbench-measurements.csv";link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+});
+replace("metric-guide",metricGuide());
+for(const [id,key] of [["context","Context"],["mode","Placement"],["phase","Run phase"]]) {
+  byId(id).title=metricHints[key];
+}
+render();
+if(typeof window!=="undefined"&&window.location) {
+  const openFragment=()=>{
+    if(window.location.hash==="#metric-guide") {
+      const guide=byId("metric-guide").firstElementChild;
+      if(guide) guide.open=true;
+    }
+    revealTest(window.location.hash.slice(1));
+  };
+  window.addEventListener("hashchange",openFragment);
+  window.addEventListener("load",()=>setTimeout(openFragment,0),{once:true});
+  openFragment();
+}
+</script>
+</body>
+</html>
