@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="10">
+<meta name="llmbench-report-layout" content="11">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -55,7 +55,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <header><span class="mark" aria-hidden="true">∿</span> Offline LLM Benchmark<button id="theme" type="button">Light theme</button></header>
 <main>
 <div class="hero"><h1>Offline Benchmark Report</h1><p class="muted">Quality, speed, and resource use from local GGUF runs.</p>
-<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
+<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
 <div class="filters">
 <label>Computer<select id="host"></select></label>
 <label>Placement<select id="mode"></select></label>
@@ -70,6 +70,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <div class="pair" id="throughput"><section class="panel" id="generation"></section><section class="panel" id="embedding"></section></div>
 <section class="panel" id="measurements"></section>
 <section class="panel" id="quality"></section>
+<section class="panel" id="persian-quality" hidden></section>
 <section class="panel" id="decision-quality" hidden></section>
 <section class="panel" id="image-decisions" hidden></section>
 <section class="panel" id="shortlist" hidden></section>
@@ -88,6 +89,7 @@ function element(tag, value, className) {
   const node=document.createElement(tag);
   if (value !== undefined) node.textContent=value;
   if (className) node.className=className;
+  if (tag==="pre") node.dir="auto";
   return node;
 }
 function replace(id,...items) { byId(id).replaceChildren(...items); }
@@ -97,6 +99,7 @@ const metricHints = {
   "Prompt profile": "Zero-shot uses the task alone. Few-shot adds worked examples. Paired quality sends both prompts, zero-shot first, for each question.",
   "Run phase": "The first request runs after loading a worker. A resident repeat keeps the model loaded. An independent repeat loads a fresh worker.",
   "Speed tests": "Extra throughput and latency workloads, with their own repeats. Quality still records individual answer timings.",
+  "Include Persian": "Adds localized workloads and separate quality scores. Quick → Full still selects finalists using the English screening scores.",
   "Quality scope": "Quick uses 16 fixed questions. Full uses all 48. Quick → Full screens with Quick and continues the JSON and programming leaders. Embedding quality uses a fixed retrieval suite. Both runs 32 text and 16 image decisions with one load.",
   "Workload": "The fixed test input and action, such as a short prompt, a long prompt, or a batch of texts to embed.",
   "Repeat": "One timed execution of the same workload. The median is the middle result, and the range shows the fastest and slowest values.",
@@ -325,13 +328,15 @@ function perfRows(rows, links=false) {
     secs(r.latency_s),secs(r.ttft_s),r.prompt_tokens,r.output_tokens,fmt(r.prompt_tps),fmt(r.decode_tps),
     fmt(r.decode_tpm),fmt(r.texts_per_s),fmt(r.input_tps),r.dimensions,r.stop_reason,r.status??"completed",r.reason]));
 }
-function qualities(rows) {
+function qualities(rows, localized=false) {
   const panel=element("div");
-  panel.append(element("h2","Quality"),element("p",metricHints["Strict generation quality"],"muted small"));
+  if(localized) panel.append(element("h3","Instruct and embedding"));
+  else panel.append(element("h2","Quality"),element("p",metricHints["Strict generation quality"],"muted small"));
   let count=0;
-  for (const {run,m} of rows.filter(row=>row.m.quality&&row.m.metadata.task!=="decision")) {
+  for (const {run,m} of rows.filter(row=>row.m.metadata.task!=="decision")) {
+    const q=localized?m.persian_quality:m.quality;
+    if(!q) continue;
     count++;
-    const q=m.quality;
     const group=element("details");
     const label=run.hardware.host+" · "+m.metadata.id+" · ";
     if(q.error&&!Array.isArray(q.cases)) {
@@ -351,6 +356,17 @@ function qualities(rows) {
         group.append(element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · examples "+few+" · temperature "+q.decoding.temperature+
           " · seed "+q.decoding.seed+" · prompt cache "+(q.decoding.cache_prompt?"on":"off"),"muted small"),
           table(["Prompt","Strict passes","Executed","Hit output cap","Comment lines","Mean comments per extractable answer"],attemptRows));
+        if(localized) group.append(table(["Area","Zero-shot passes","Few-shot passes","Gained","Regressed"],
+          [...new Set(q.cases.map(c=>c.category))].map(category=>{
+            const before=q.cases.filter(c=>c.category===category&&c.profile===zero);
+            const after=q.cases.filter(c=>c.category===category&&c.profile===few);
+            const paired=before.flatMap(c=>{
+              const result=after.find(a=>a.id===c.id);
+              return c.executed&&result?.executed?[[c,result]]:[];
+            });
+            return [category,rate(before.filter(c=>c.passed).length,before.length),rate(after.filter(c=>c.passed).length,after.length),
+              paired.filter(([a,b])=>!a.passed&&b.passed).length,paired.filter(([a,b])=>a.passed&&!b.passed).length];
+          })));
         if(q.error) group.append(element("p",q.error,"muted small"));
         panel.append(group);
         continue;
@@ -380,7 +396,8 @@ function qualities(rows) {
           return [c.id,testLink(c.test_ref),c.category,caseResult(c),checks,c.code?.comments,c.code?.nonblank_lines,answer];
         })));
     } else {
-      group.append(element("summary",label+"MRR "+fmt(q.mrr)+" · Recall@3 "+fmt(q.recall_at_3)),
+      group.append(element("summary",label+"MRR "+fmt(q.mrr)+" · Recall@3 "+fmt(q.recall_at_3)+
+        (localized?" · Recall@1 "+fmt(q.recall_at_1):"")),
         element("p",q.suite+" · "+q.cases+" queries · "+q.document_count+" documents · ranks "+q.ranks.join(", "),"muted small"));
     }
     if(q.error&&Array.isArray(q.cases)) group.appendChild(element("p",q.error,"muted small"));
@@ -393,10 +410,11 @@ function mean(values) {
   const measured=values.filter(Number.isFinite);
   return measured.length ? measured.reduce((sum,n)=>sum+n,0)/measured.length : undefined;
 }
-function decisionPanel(rows, image=false) {
+function decisionPanel(rows, image=false, localized=false) {
   const section=element("div");
-  section.append(element("h2",image?"Image decisions":"Decision quality"));
+  section.append(element(localized?"h3":"h2",image?"Image decisions":localized?"Text decisions":"Decision quality"));
   if(image) section.append(element("p","Sixteen synthetic images test color and shape recognition, counting, and relative position. Request latency includes image encoding and option scoring.","muted"));
+  else if(localized) section.append(element("p","Twenty-four Persian decisions cover routing, evidence, policy, and record validation.","muted"));
   section.append(element("p","Accuracy counts correct options out of all planned questions. Probability coverage shows how many cases returned scores. Brier score and log loss measure probability error, with lower values better. Request latency was measured while answering the quality questions.","muted"));
   const scored=rows.filter(({quality})=>Array.isArray(quality?.cases));
   const cohorts=new Map();
@@ -579,7 +597,7 @@ function comparisonGroups(rows) {
     const q=m.quality?.suite??"quality not measured";
     const scope=m.quality?.scope??s.quality_scope??"full";
     const key=JSON.stringify([run.hardware.host,run.hardware.cpu,run.hardware.os,s.gpu?.name,s.mode,s.context,s.batch,s.threads,s.tokens,
-      s.code_tokens??s.tokens,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
+      s.code_tokens??s.tokens,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,!!s.include_persian,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
       scope,m.quality?.grader??"grading-v1"]);
     if(!groups.has(key)) groups.set(key,{run,q,task,scope,grader:m.quality?.grader,models:new Map()});
     const group=groups.get(key);
@@ -656,6 +674,12 @@ function repeatChart(models, task) {
     : [["Short-prompt decode","generation-short","decode_tps","tokens/s"],["Long-prompt decode","generation-long","decode_tps","tokens/s"],
        ["Short-prompt time to first token","generation-short","ttft_s","s"]];
   const entries=[...models.values()];
+  const available=new Set(entries.flatMap(entry=>entry.models.flatMap(model=>model.runs.map(r=>r.workload))));
+  for(const [name,workload,key,unit] of [...metrics]) {
+    const [taskName,kind]=workload.split("-");
+    const localized=taskName+"-fa-"+kind;
+    if(available.has(localized)) metrics.push(["Persian · "+name,localized,key,unit]);
+  }
   const [metricField,metric]=chartField("Metric",metrics.map(([name])=>name));
   const [modelField,model]=chartField("Model",["All models",...entries.map(row=>row.name)]);
   const graph=element("section",undefined,"comparison-chart");
@@ -757,9 +781,10 @@ function evidence(rows) {
   panel.appendChild(controls);
   const findings=[];
   for(const {run,m} of rows) {
-    const q=m.quality??{};
-    for(const c of Array.isArray(q.cases)?q.cases:[]) {
-      if(c.review) findings.push([m.metadata.id,c.id,testLink(c.test_ref),c.review.kind,c.review.note]);
+    for(const q of [m.quality,m.persian_quality]) {
+      for(const c of Array.isArray(q?.cases)?q.cases:[]) {
+        if(c.review) findings.push([m.metadata.id,(q.language==="fa"?"Persian ":"")+c.id,testLink(c.test_ref),c.review.kind,c.review.note]);
+      }
     }
   }
   if(findings.length) {
@@ -768,55 +793,59 @@ function evidence(rows) {
       table(["Model","Case","Test ID","Finding","Reason"],findings));
   }
   for(const {run,m} of rows) {
-    const q=m.quality??{};
     const group=element("details",undefined,"evidence-model");
     group.appendChild(element("summary",m.metadata.id+" · "+run.hardware.host+" · "+mode(run)+" · "+runProfile(run)+" · "+run.started_utc));
-    if(m.metadata.task==="decision") {
-      for(const suite of [q,m.image_quality].filter(suite=>Array.isArray(suite?.cases))) {
-        group.append(element("h3",suite.scope==="image"?"Image decisions":"Decision quality"));
-        for(const c of suite.cases) {
-          const card=caseDetails("Case "+c.id+" · "+c.category+" · "+caseResult(c),[
-            ["State, question and options",c.prompt],["Rendered model input",c.model_input],
-            ["Expected option",c.expected,"expected"],["Selected option",c.selected??c.output],
-            ["Option probabilities",c.probabilities?JSON.stringify(c.probabilities,null,2):null],
-            ["Estimated option scores",c.estimated_options?.join(", ")],["Result",caseResult(c)],
-            ["Decision latency",Number.isFinite(c.latency_s)?secs(c.latency_s):null],
-          ],c.test_ref);
-          if(suite.scope==="image"&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(c.image??"")) {
-            const image=element("img");
-            image.src=c.image;
-            image.alt="Input image for case "+c.id;
-            image.width=224;
-            image.height=224;
-            image.loading="lazy";
-            card.insertBefore(image,card.querySelector("h3"));
+    for(const q of [m.quality,m.image_quality,m.persian_quality,m.persian_image_quality].filter(Boolean)) {
+      const language=q.language==="fa"?"Persian ":"";
+      if(m.metadata.task==="decision") {
+        if(Array.isArray(q.cases)) {
+          group.append(element("h3",language+(q.scope==="image"?"Image decisions":"Decision quality")));
+          for(const c of q.cases) {
+            const card=caseDetails("Case "+c.id+" · "+c.category+" · "+caseResult(c),[
+              ["State, question and options",c.prompt],["Rendered model input",c.model_input],
+              ["Expected option",c.reference??c.expected,"expected"],
+              ["Selected option",q.language==="fa"&&c.options?.[c.selected]?c.selected+" · "+c.options[c.selected]:c.selected??c.output],
+              ["Option probabilities",c.probabilities?JSON.stringify(c.probabilities,null,2):null],
+              ["Estimated option scores",c.estimated_options?.join(", ")],["Result",caseResult(c)],
+              ["Decision latency",Number.isFinite(c.latency_s)?secs(c.latency_s):null],
+            ],c.test_ref);
+            if(q.scope==="image"&&/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(c.image??"")) {
+              const image=element("img");
+              image.src=c.image;
+              image.alt="Input image for case "+c.id;
+              image.width=224;
+              image.height=224;
+              image.loading="lazy";
+              card.insertBefore(image,card.querySelector("h3"));
+            }
+            group.append(card);
           }
-          group.append(card);
+        }
+      } else if(Array.isArray(q.cases)) {
+        group.appendChild(element("h3",language+"Generation quality"));
+        for(const c of q.cases) {
+          const result=c.passed?"Passed":c.executed===false?"Skipped":"Failed";
+          const category=c.category==="reasoning"?"Short reasoning":c.category;
+          const variant=q.prompt_profile==="paired"?" · "+profileName(c.profile):"";
+          group.appendChild(caseDetails("Case "+c.id+" · "+category+variant+" · "+result+(c.review?" · "+c.review.kind:""),[
+            ["Prompt",c.prompt],["Rendered chat input",c.model_input],
+            [referenceHeading(c.category),c.reference,"expected"],["Model output",c.output||"No response captured."],
+            ["Strict result",caseResult(c)+(c.stop_reason?" · stop: "+c.stop_reason:"")],
+            ["Original grade",originalResult(c)],
+            ["Content and format checks",checkSummary(c)],["Request timings",timingSummary(c)],
+            ["Code comment lines",c.code?.comments],
+            ["Review",[c.review?.note,c.example_echo].filter(Boolean).join(" ")]
+          ],c.test_ref));
         }
       }
-    } else if(Array.isArray(q.cases)) {
-      group.appendChild(element("h3","Generation quality"));
-      for(const c of q.cases) {
-        const result=c.passed?"Passed":c.executed===false?"Skipped":"Failed";
-        const category=c.category==="reasoning"?"Short reasoning":c.category;
-        const variant=q.prompt_profile==="paired"?" · "+profileName(c.profile):"";
-        group.appendChild(caseDetails("Case "+c.id+" · "+category+variant+" · "+result+(c.review?" · "+c.review.kind:""),[
-          ["Prompt",c.prompt],["Rendered chat input",c.model_input],
-          [referenceHeading(c.category),c.reference,"expected"],["Model output",c.output||"No response captured."],
-          ["Strict result",caseResult(c)+(c.stop_reason?" · stop: "+c.stop_reason:"")],
-          ["Original grade",originalResult(c)],
-          ["Content and format checks",checkSummary(c)],["Request timings",timingSummary(c)],
-          ["Code comment lines",c.code?.comments],
-          ["Review",[c.review?.note,c.example_echo].filter(Boolean).join(" ")]
+      if(Array.isArray(q.queries)) {
+        group.appendChild(element("h3",language+"Embedding retrieval"));
+        for(const c of q.queries) group.appendChild(caseDetails(c.prompt+" · Found at rank "+c.rank,[
+          ["Query",c.prompt],["Expected document",c.expected,"expected"],["Top retrieved documents",c.top?.join("\n")],
+          ["Cosine similarity of top results",c.top_scores?.map(score=>fmt(score)).join(", ")],
+          ["Result","Relevant document found at rank "+c.rank]
         ],c.test_ref));
       }
-    }
-    if(Array.isArray(q.queries)) {
-      group.appendChild(element("h3","Embedding retrieval"));
-      for(const c of q.queries) group.appendChild(caseDetails(c.prompt+" · Found at rank "+c.rank,[
-        ["Query",c.prompt],["Expected document",c.expected,"expected"],["Top retrieved documents",c.top?.join("\n")],
-        ["Result","Relevant document found at rank "+c.rank]
-      ],c.test_ref));
     }
     if(m.runs.length) {
       group.appendChild(element("h3","Performance"));
@@ -1004,6 +1033,7 @@ function runSettings(settings, generation) {
     ["GPU layers",settings.mode==="hybrid"?(settings.gpu_layers==="auto"?"Auto per model":settings.gpu_layers):null],
     ["Speed tests",settings.speed===false?"Off":"On"],
     ["Quality scope",settings.quality===false?null:scopeName(settings.quality_scope)],
+    ["Include Persian",settings.include_persian?"On":null],
     ["Consecutive repeats",settings.speed===false?null:settings.consecutive],
     ["Independent repeats",settings.speed===false?null:settings.independent],
     ["Timeout",secs(settings.timeout)],["Prompt profile",!generation?null:settings.quality===false?
@@ -1059,6 +1089,20 @@ function render() {
   byId("image-decisions").hidden=byId("image-decision-link").hidden=!images.length;
   if(textDecisions.length) replace("decision-quality",decisionPanel(textDecisions));
   if(images.length) replace("image-decisions",decisionPanel(images,true));
+  const localized=rows.filter(({run})=>run.settings.include_persian&&run.settings.quality!==false);
+  byId("persian-quality").hidden=byId("persian-link").hidden=!localized.length;
+  if(localized.length) {
+    const section=[element("h2","Persian quality"),element("p","Persian suites use their own fixtures and scores. The image suite uses the same drawings with Persian questions and option descriptions.","muted")];
+    const nonDecision=localized.filter(({m})=>m.metadata.task!=="decision");
+    const faText=localized.filter(({run,m})=>m.metadata.task==="decision"&&run.settings.quality_scope!=="image")
+      .map(entry=>({...entry,quality:entry.m.persian_quality}));
+    const faImages=localized.filter(({run,m})=>m.metadata.task==="decision"&&["image","both"].includes(run.settings.quality_scope))
+      .map(entry=>({...entry,quality:entry.run.settings.quality_scope==="both"?entry.m.persian_image_quality:entry.m.persian_quality}));
+    if(nonDecision.length) section.push(qualities(nonDecision,true));
+    if(faText.length) section.push(decisionPanel(faText,false,true));
+    if(faImages.length) section.push(decisionPanel(faImages,true,true));
+    replace("persian-quality",...section);
+  }
   const screening=runs.filter(run=>matched(run)&&run.settings.quality_scope==="shortlist"&&["All","generation"].includes(byId("task").value));
   byId("shortlist").hidden=!screening.length;
   byId("shortlist-link").hidden=!screening.length;

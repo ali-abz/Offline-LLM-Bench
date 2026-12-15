@@ -57,6 +57,19 @@ Choose **Quick → Full** or pass `--quick-then-full` to screen first and advanc
 
 **Few-shot changes** charts strict pass rates, gains and regressions by category, pair coverage, and median changes in prompt tokens and latency. It shows the two transcripts and test IDs together and distinguishes correct JSON content from bare JSON format. A prompt that exceeds the context window is shown as unscored. Output-cap stops stay visible and count as strict failures. **Model comparisons** includes line charts across timed repeats.
 
+## Persian prompts
+
+Enable **Include Persian** in **Models → Run settings** or pass `--persian` to the CLI. This adds offline Persian prompts to the selected quality and speed tests. The report shows separate Persian scores, saved prompts and answers, and copyable test IDs.
+
+- **Instruct** adds 16 cases for instruction following, JSON, answers from a passage, reasoning, and Python. The suite follows the selected zero-shot or few-shot setting, with Persian worked examples. **Quick → Full** runs the Persian suite once for each screened model and uses English Quick scores to select finalists. Short-answer grading accepts Persian and Arabic digit forms and common Persian letter variants. JSON and Python syntax are checked strictly.
+- **Embedding** adds eight Persian retrieval queries over 16 related documents and reports Recall@1, Recall@3, and mean reciprocal rank.
+- **Decision** adds 24 Persian text cases when text is selected, and 16 Persian image questions when images are selected. **Both** includes both Persian suites with the same model load. The image suite reuses the English suite's drawings with localized questions and option descriptions.
+
+```bash
+python3 -m llmbench run /path/to/gguf --model-id model.gguf --quick-quality --persian --out runs/persian
+python3 -m llmbench report runs/persian --out runs/persian/report.html
+```
+
 ## Decision models
 
 The inventory recognizes native decision GGUF metadata and labels these models **Decision**. It also recognizes the published JevK5 variants with known calibration temperatures and Eval Engine Decision-0.8B by their filenames. Keep the original filenames for these conversions. The benchmark uses a local llama-server for requests. Native models need a build that supports their architecture and `/v1/systemone`.

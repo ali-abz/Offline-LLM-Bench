@@ -42,6 +42,12 @@ WORKLOAD_NAMES = {
     "embedding-batch": "Embed a batch of texts",
     "decision-short": "Decide from a short prompt",
     "decision-long": "Decide from a long prompt",
+    "generation-fa-short": "Generate from a short Persian prompt",
+    "generation-fa-long": "Generate from a long Persian prompt",
+    "embedding-fa-single": "Embed one Persian text",
+    "embedding-fa-batch": "Embed a Persian batch",
+    "decision-fa-short": "Decide from a short Persian prompt",
+    "decision-fa-long": "Decide from a long Persian prompt",
 }
 CASE_NAMES = {
     "instructions": "Follow instructions", "extraction": "Extract JSON fields",
@@ -320,6 +326,10 @@ class Desktop(QMainWindow):
         self.reports = []
         self.result_preferences_loaded = False
         self.preferences = QSettings("LLMBench", "Desktop")
+        if models is None:
+            remembered = self.preferences.value("model_folder", "", type=str)
+            if remembered and Path(remembered).is_dir():
+                models = remembered
         self.current_index = 0
         self.model_count = 0
         self.setting_hints = {}
@@ -667,6 +677,8 @@ class Desktop(QMainWindow):
         self.quality.currentIndexChanged.connect(self.schedule_admission)
         self.speed = QCheckBox("Off")
         self.speed.toggled.connect(lambda checked: self.speed.setText("On" if checked else "Off"))
+        self.include_persian = QCheckBox("Off")
+        self.include_persian.toggled.connect(lambda checked: self.include_persian.setText("On" if checked else "Off"))
         self.paired_quality = QCheckBox("On")
         self.paired_quality.setChecked(True)
         self.paired_quality.toggled.connect(lambda checked: self.paired_quality.setText("On" if checked else "Off"))
@@ -677,6 +689,7 @@ class Desktop(QMainWindow):
             ("Output tokens", self.tokens, "Maximum length of a generated answer. Tokens are pieces of words."),
             ("Quality tests", self.quality, "Choose what to score. Quick uses fewer questions. Off lets you run just the speed tests."),
             ("Compare examples", self.paired_quality, "Answer each quality question twice: once on its own and once with two worked examples. Turn this off for zero-shot only."),
+            ("Include Persian", self.include_persian, "Add Persian prompts to the selected tests. Persian scores appear separately in the report."),
             ("Speed tests", self.speed, "Measure throughput and latency with extra requests. With speed off, quality needs only one model load."),
             ("Consecutive runs", self.consecutive, "Repeat speed tests in one worker, keeping the model loaded between repeats."),
             ("Independent runs", self.independent, "Start a new worker and reload the model for each speed repeat."),
@@ -694,13 +707,14 @@ class Desktop(QMainWindow):
             self.add_setting(advanced, name, field, hint)
 
         self.config_fields = [self.devices, self.context, self.tokens, self.batch, self.threads, self.speed, self.consecutive,
-                              self.independent, self.reserve, self.quality, self.paired_quality, self.code_tokens, self.timeout,
+                              self.independent, self.reserve, self.quality, self.paired_quality, self.include_persian, self.code_tokens, self.timeout,
                               self.gpu_layers, self.gpu_reserve]
         for field in (self.context, self.tokens, self.batch, self.reserve, self.gpu_layers, self.gpu_reserve):
             field.valueChanged.connect(self.schedule_admission)
         for field in (self.consecutive, self.independent):
             field.valueChanged.connect(self.update_controls)
         self.speed.toggled.connect(self.schedule_admission)
+        self.include_persian.toggled.connect(self.update_controls)
 
         layout.addWidget(pages)
         layout.addStretch()
@@ -1025,6 +1039,7 @@ class Desktop(QMainWindow):
             self.draw_models()
             return
         self.scanned_folder = directory
+        self.preferences.setValue("model_folder", str(directory))
         self.by_id = {model["id"]: model for model in self.models}
         self.selected.intersection_update(self.by_id)
         self.refresh_admission()
@@ -1312,6 +1327,8 @@ class Desktop(QMainWindow):
         if speed:
             workloads.append(f"{repeats} speed repeats")
         summary = " + ".join(workloads)
+        if self.include_persian.isChecked():
+            summary += " · Persian included"
         self.start_summary.setText(blocked or f"{MODEL_CATEGORIES[self.model_category]} · {len(chosen)} selected · {summary}")
         self.build_report.setEnabled(not self.reporting and not self.running and bool(self.result_table.selectedItems()))
         self.open_report_button.setEnabled(self.latest_report is not None)
@@ -1382,6 +1399,8 @@ class Desktop(QMainWindow):
         if (self.model_category in {"generation", "all"} and self.quality.currentData() != "off"
                 and not self.paired_quality.isChecked()):
             arguments.append("--zero-shot")
+        if self.include_persian.isChecked():
+            arguments.append("--persian")
         for model in chosen:
             arguments.extend(["--model-id", model])
         command = Command(self, arguments, events=True)
@@ -1588,12 +1607,15 @@ class Desktop(QMainWindow):
                 self.set_step("Scoring image decisions" if self.quality.currentData() == "image" else "Scoring decision quality",
                               "Comparing each selected option with its labeled answer.")
             else:
-                self.set_step("Scoring retrieval quality", "Embedding sample documents and ranking them for each query.")
+                title = "Scoring Persian retrieval" if data.get("language") == "fa" else "Scoring retrieval quality"
+                self.set_step(title, "Embedding sample documents and ranking them for each query.")
         elif event == "quality_case_started":
             category = CASE_NAMES.get(data["category"], data["category"])
             variant = data.get("profile", "")
             profile = {"image-decision": "Image decision", "decision": "Decision"}.get(
                 variant, "Few-shot" if variant.startswith("few-shot") else "Zero-shot")
+            if data.get("language") == "fa":
+                profile = "Persian " + profile.lower()
             self.current_action = f"Question {data['index']}/{data['total']} · {profile} · {category}"
             self.current_input = data["prompt"]
             self.receiving_output = False
@@ -1618,8 +1640,9 @@ class Desktop(QMainWindow):
                             f"{detail}\n\n{output}" if output else detail, expected)
         elif event == "retrieval_result":
             detail = f"Recall@3 {data['recall_at_3']:.0%} · Mean reciprocal rank {data['mrr']:.2f} · {data['cases']} queries"
-            self.add_recent("Retrieval quality", "Completed", detail)
-            self.publish_preview("Retrieval quality", "", detail)
+            name = "Persian retrieval" if data.get("language") == "fa" else "Retrieval quality"
+            self.add_recent(name, "Completed", detail)
+            self.publish_preview(name, "", detail)
         elif event == "worker_unloading":
             self.set_step("Unloading the model", "Releasing the worker and saving measurements.")
         elif event == "telemetry":
@@ -1756,6 +1779,8 @@ class Desktop(QMainWindow):
                     config += " · Quick"
                 elif settings.get("quality_scope") == "shortlist":
                     config += " · Quick → Full"
+                if settings.get("include_persian"):
+                    config += " · Persian included"
                 if data.get("rescore"):
                     config += " · Rescored"
                 config += " · " + ("Speed off" if settings.get("speed") is False else "Speed on")
@@ -1799,7 +1824,7 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def is_current_report(report):
-        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="10"')
+        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="11"')
 
     @staticmethod
     def report_has_marker(report, marker):

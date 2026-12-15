@@ -188,10 +188,14 @@ class Interpreter:
             if name in self.banned or name not in CALLS:
                 raise Unsupported(f"call to {name} is unavailable")
             if node.keywords:
-                if name != "sorted" or len(node.keywords) != 1 or node.keywords[0].arg != "key":
+                if name != "sorted" or len(node.keywords) != 1:
                     raise Unsupported("unsupported call options")
-                key = node.keywords[0].value
-                if isinstance(key, ast.Attribute) and isinstance(key.value, ast.Name) and key.value.id == "str":
+                option = node.keywords[0]
+                if option.arg == "reverse":
+                    return sorted(*args, reverse=self.get(option.value))
+                key = option.value
+                if (option.arg == "key" and isinstance(key, ast.Attribute)
+                        and isinstance(key.value, ast.Name) and key.value.id == "str"):
                     if key.attr in {"lower", "casefold"}:
                         return sorted(*args, key=getattr(str, key.attr))
                 raise Unsupported("sorting key must be str.lower or str.casefold")
@@ -231,8 +235,24 @@ class Interpreter:
                     self.tick()
                     self.assign(node.target, value)
                     self.block(node.body)
+            elif isinstance(node, ast.Try):
+                self.try_value_error(node)
             else:
                 raise Unsupported(f"unsupported statement: {type(node).__name__}")
+
+    def try_value_error(self, node):
+        if len(node.handlers) != 1 or node.orelse or node.finalbody:
+            raise Unsupported("only a single except ValueError clause is supported")
+        handler = node.handlers[0]
+        if (not isinstance(handler.type, ast.Name) or handler.type.id != "ValueError"
+                or handler.name is not None or "ValueError" in self.names):
+            raise Unsupported("only a single except ValueError clause is supported")
+        try:
+            self.block(node.body)
+        except ValueError as exc:
+            if type(exc) is not ValueError:
+                raise
+            self.block(handler.body)
 
 
 def grading_tree(code, style, names):

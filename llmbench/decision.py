@@ -6,7 +6,7 @@ from statistics import median
 import time
 from urllib.error import HTTPError
 
-from . import image_decision
+from . import image_decision, persian
 from .runtime import WorkloadUnavailable, WorkerError
 
 VERSION = "decision-choice-v1"
@@ -98,10 +98,12 @@ def model_config(arch, metadata, stem):
     return {}
 
 
-def fixtures(quick=False):
-    for group, (category, question, options, items) in enumerate(FIXTURES):
+def fixtures(quick=False, *, language=None):
+    groups = persian.DECISION_GROUPS if language == persian.LANGUAGE else FIXTURES
+    cases_per_group = len(groups[0][3])
+    for group, (category, question, options, items) in enumerate(groups):
         for index, (state, expected) in enumerate(items[:4] if quick else items):
-            case_id = group * 8 + index + 1
+            case_id = group * cases_per_group + index + 1
             keys = list(options)
             shift = (case_id - 1) % len(keys)
             ordered = {key: options[key] for key in keys[shift:] + keys[:shift]}
@@ -222,21 +224,33 @@ def error_metrics(probabilities, expected):
     return {"brier": brier, "log_loss": -math.log(max(1e-15, probabilities[expected]))}
 
 
-def run_quality(worker, checkpoint, case_started=None, *, scope=None):
+def image_cases(language):
+    for case in image_decision.fixtures():
+        if language == persian.LANGUAGE:
+            question, _ = persian.IMAGE_QUESTIONS[case["category"]]
+            case.update(state="برای پاسخ فقط از تصویر استفاده کن.", question=question,
+                        options={key: persian.IMAGE_LABELS[key] for key in case["options"]})
+        yield case
+
+
+def run_quality(worker, checkpoint, case_started=None, *, scope=None, language=None):
     if scope is None:
         scope = worker.settings.get("quality_scope")
-    quick = scope in {"quick", "shortlist"}
+    localized = {"language": language} if language == persian.LANGUAGE else {}
+    quick = not localized and scope in {"quick", "shortlist"}
     image = scope == "image"
-    work = list(image_decision.fixtures() if image else fixtures(quick))
+    work = list(image_cases(language) if image else fixtures(quick, language=language))
     profile = "image-decision" if image else "decision"
-    summary = {"suite": image_decision.VERSION if image else VERSION,
+    suite = ((persian.IMAGE_DECISION if image else persian.DECISION) if localized
+             else (image_decision.VERSION if image else VERSION))
+    summary = {"suite": suite, **localized,
                "scope": "image" if image else "quick" if quick else "full",
                "decision_backend": worker.model["decision_backend"], "passed": 0, "executed": 0,
                "total": len(work), "cases": []}
     for index, case in enumerate(work, 1):
         prompt = prompt_text(case)
         if case_started is not None:
-            case_started(index=index, category=case["category"], profile=profile, prompt=prompt, total=len(work))
+            case_started(index=index, category=case["category"], profile=profile, prompt=prompt, total=len(work), **localized)
         try:
             outcome = decide(worker, case)
         except DecisionUnavailable:
@@ -250,8 +264,10 @@ def run_quality(worker, checkpoint, case_started=None, *, scope=None):
                 outcome["reason"] = "different option selected" if outcome["selected"] else "response was not an option letter"
             if "probabilities" in outcome:
                 outcome.update(error_metrics(outcome["probabilities"], case["expected"]))
-        summary["cases"].append(case | {"prompt": prompt, "profile": profile,
-                                        "reference": case["expected"]} | outcome)
+        expected = case["expected"]
+        reference = f"{expected} · {case['options'][expected]}" if localized else expected
+        summary["cases"].append(case | {"prompt": prompt, "profile": profile, **localized,
+                                        "reference": reference} | outcome)
         summary["passed"] += outcome["passed"]
         summary["executed"] += outcome["executed"]
         checkpoint(summary)
@@ -262,8 +278,11 @@ def run_quality(worker, checkpoint, case_started=None, *, scope=None):
     return summary
 
 
-def speed_workloads():
-    short = next(fixtures())
+def speed_workloads(language=None):
+    short = next(fixtures(language=language))
+    if language == persian.LANGUAGE:
+        rows = [f"بایگانی {index}: سفارش دیگری طبق برنامه تحویل شد و رسید آن ثبت شد." for index in range(1, 17)]
+        return [("decision-fa-short", short), ("decision-fa-long", short | {"state": "\n".join([short["state"], *rows])})]
     long = short | {"state": short["state"] + "\n" + "\n".join(
         f"Archive entry {index}: unrelated order was delivered on schedule and the receipt was filed."
         for index in range(1, 17)

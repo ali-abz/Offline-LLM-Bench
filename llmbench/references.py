@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+QUALITY_FIELDS = ("quality", "image_quality", "persian_quality", "persian_image_quality")
+
 
 def run_identity(run):
     if run.get("run_id"):
@@ -28,7 +30,7 @@ def attach(run, source):
             if sample.get("repeat") is None:
                 key.append(index)
             sample["test_ref"] = make_reference(run, model, "P", key, source, f"{root}/runs/{index}")
-        for field in ("quality", "image_quality"):
+        for field in QUALITY_FIELDS:
             suite = model.get(field) or {}
             if isinstance(suite.get("cases"), list):
                 for index, case in enumerate(suite["cases"]):
@@ -37,11 +39,10 @@ def attach(run, source):
                         key.append(case.get("profile"))
                     kind = "D" if model["metadata"].get("task") == "decision" else "Q"
                     case["test_ref"] = make_reference(run, model, kind, key, source, f"{root}/{field}/cases/{index}")
-        quality = model.get("quality") or {}
-        query_field = "ranks" if quality.get("queries_reconstructed") else "queries"
-        for index, query in enumerate(quality.get("queries", [])):
-            key = [quality.get("suite"), index + 1]
-            query["test_ref"] = make_reference(run, model, "E", key, source, f"{root}/quality/{query_field}/{index}")
+            query_field = "ranks" if suite.get("queries_reconstructed") else "queries"
+            for index, query in enumerate(suite.get("queries", [])):
+                key = [suite.get("suite"), index + 1]
+                query["test_ref"] = make_reference(run, model, "E", key, source, f"{root}/{field}/{query_field}/{index}")
     return run
 
 
@@ -73,11 +74,11 @@ def source_label(source, report):
 def records(run):
     for model in run["models"]:
         yield from model.get("runs", [])
-        quality = model.get("quality") or {}
-        if isinstance(quality.get("cases"), list):
-            yield from quality["cases"]
-        yield from (model.get("image_quality") or {}).get("cases", [])
-        yield from quality.get("queries", [])
+        for field in QUALITY_FIELDS:
+            suite = model.get(field) or {}
+            if isinstance(suite.get("cases"), list):
+                yield from suite["cases"]
+            yield from suite.get("queries", [])
 
 
 def inspect_test(identifier, inputs=()):

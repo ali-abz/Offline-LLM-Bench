@@ -16,7 +16,7 @@ import urllib.error
 
 from uuid import uuid4
 
-from . import decision, hardware
+from . import decision, hardware, persian
 from .image_decision import IMAGE_SCOPES
 from .inventory import scan
 from .runtime import Worker, WorkerError, WorkloadUnavailable
@@ -41,7 +41,7 @@ def with_settings(args):
             "independent": args.independent if speed else 0, "speed": speed,
             "reserve_bytes": int(args.reserve_gib * hardware.GIB), "timeout": args.timeout,
             "quality": args.quality, "code_tokens": args.code_tokens, "quality_profile": args.quality_profile,
-            "quality_scope": args.quality_scope,
+            "quality_scope": args.quality_scope, "include_persian": getattr(args, "persian", False),
             "gpu_layers": args.gpu_layers, "gpu_reserve_bytes": args.gpu_reserve_mib * hardware.MIB}
 
 
@@ -79,8 +79,10 @@ def performance(worker, task, workloads, on_start=None):
             yield name, {"status": "completed", "inputs": inputs, **result}, preview
 
 
-def retrieval(worker):
-    vectors = worker.embed(DOCUMENTS + [query for query, _ in QUERIES], keep_vectors=True)["vectors"]
+def retrieval(worker, language=None):
+    localized = language == persian.LANGUAGE
+    documents, fixtures = (persian.DOCUMENTS, persian.QUERIES) if localized else (DOCUMENTS, QUERIES)
+    vectors = worker.embed([*documents, *(query for query, _ in fixtures)], keep_vectors=True)["vectors"]
     import math
 
     def cosine(left, right):
@@ -89,17 +91,19 @@ def retrieval(worker):
 
     ranks = []
     queries = []
-    for query, (prompt, expected) in zip(vectors[len(DOCUMENTS):], QUERIES):
-        order = sorted(range(len(DOCUMENTS)), key=lambda index: -cosine(query, vectors[index]))
+    for query, (prompt, expected) in zip(vectors[len(documents):], fixtures, strict=True):
+        scores = [cosine(query, vector) for vector in vectors[:len(documents)]]
+        order = sorted(range(len(documents)), key=scores.__getitem__, reverse=True)
         rank = order.index(expected) + 1
         ranks.append(rank)
-        queries.append({"prompt": prompt, "expected": DOCUMENTS[expected], "rank": rank,
-                        "top": [DOCUMENTS[index] for index in order[:3]]})
-    return {"suite": "retrieval-v1", "ranks": ranks, "cases": len(ranks),
-            "recall_at_3": sum(rank <= 3 for rank in ranks) / len(ranks),
-            "mrr": sum(1 / rank for rank in ranks) / len(ranks),
-            "document_count": len(DOCUMENTS), "tie_break": "document fixture order",
-            "documents": DOCUMENTS, "queries": queries}
+        queries.append({"prompt": prompt, "expected": documents[expected], "rank": rank,
+                        "top": [documents[index] for index in order[:3]],
+                        **({"language": language, "top_scores": [scores[index] for index in order[:3]]} if localized else {})})
+    return {"suite": persian.RETRIEVAL if localized else "retrieval-v1",
+            **({"language": language, "recall_at_1": ranks.count(1) / len(ranks)} if localized else {}),
+            "ranks": ranks, "cases": len(ranks), "recall_at_3": sum(rank <= 3 for rank in ranks) / len(ranks),
+            "mrr": sum(1 / rank for rank in ranks) / len(ranks), "document_count": len(documents),
+            "tie_break": "document fixture order", "documents": documents, "queries": queries}
 
 
 @contextmanager
@@ -242,6 +246,14 @@ def bench(args):
                         }.get(model["task"])
                         if model["task"] == "decision":
                             workloads = decision.speed_workloads()
+                        if settings["include_persian"] and group:
+                            if model["task"] == "decision":
+                                workloads += decision.speed_workloads(persian.LANGUAGE)
+                            elif model["task"] == "generation":
+                                workloads += [("generation-fa-short", persian.SHORT), ("generation-fa-long", persian.LONG)]
+                            else:
+                                workloads += [("embedding-fa-single", list(persian.DOCUMENTS[:1])),
+                                              ("embedding-fa-batch", list(persian.DOCUMENTS))]
                         for repetition in group:
                             worker.phase = "performance"
                             repetition_index = len(found["runs"]) // len(workloads) + 1
@@ -263,21 +275,33 @@ def bench(args):
                             emit("quality_started", task=model["task"], stage=stage)
                             try:
                                 if model["task"] == "embedding":
-                                    found["quality"] = retrieval(worker)
-                                    emit("retrieval_result", **found["quality"])
+                                    suites = [("quality", None)]
+                                    if settings["include_persian"]:
+                                        suites.append(("persian_quality", persian.LANGUAGE))
+                                    for field, language in suites:
+                                        try:
+                                            if language:
+                                                emit("quality_started", task="embedding", language=language)
+                                            found[field] = retrieval(worker, language) if language else retrieval(worker)
+                                            emit("retrieval_result", **found[field])
+                                        except ERRORS as exc:
+                                            found[field] = {"error": error_message(exc)}
+                                        worker.check()
                                 else:
                                     def checkpoint(quality, *, field="quality"):
                                         found[field] = quality
                                         atomic_json(file, run)
                                         count = len(quality["cases"])
-                                        message = f"  quality: {count}/{quality['total']} cases processed" if count % 8 == 0 else None
                                         last = quality["cases"][-1]
+                                        label = "Persian quality" if last.get("language") == persian.LANGUAGE else "quality"
+                                        message = f"  {label}: {count}/{quality['total']} cases processed" if count % 8 == 0 else None
                                         preview = last.get("output") or last.get("selected") or ""
                                         if "probabilities" in last:
                                             preview += "\n" + json.dumps(last["probabilities"], indent=2)
                                         emit("quality_progress", message, cases=count, total=quality["total"],
                                              passed=quality["passed"], category=last["category"],
                                              profile=last["profile"],
+                                             **({"language": last["language"]} if "language" in last else {}),
                                              case_passed=last["passed"], executed=last["executed"],
                                              reason=last.get("reason"), preview=preview[:12000],
                                              reference=last["reference"])
@@ -288,18 +312,28 @@ def bench(args):
                                         suites = (("quality", "full"), ("image_quality", "image")) if scope == "both" else (
                                             ("quality", scope),
                                         )
-                                        for field, decision_scope in suites:
-                                            try:
-                                                found[field] = decision.run_quality(
-                                                    worker, partial(checkpoint, field=field), start_case, scope=decision_scope)
-                                            except ERRORS as exc:
-                                                found.setdefault(field, {})["error"] = error_message(exc)
-                                            worker.check()
+                                        for language in ((None, persian.LANGUAGE) if settings["include_persian"] else (None,)):
+                                            for field, decision_scope in suites:
+                                                target = f"persian_{field}" if language else field
+                                                try:
+                                                    found[target] = decision.run_quality(
+                                                        worker, partial(checkpoint, field=target), start_case,
+                                                        scope=decision_scope, language=language)
+                                                except ERRORS as exc:
+                                                    found.setdefault(target, {})["error"] = error_message(exc)
+                                                worker.check()
                                     else:
                                         found["quality"] = run_quality(
                                             worker, model, checkpoint, start_case,
                                             **({"previous": found["quality"]} if completing else {}),
                                         )
+                                        if settings["include_persian"] and not completing:
+                                            try:
+                                                found["persian_quality"] = run_quality(
+                                                    worker, model, partial(checkpoint, field="persian_quality"), start_case,
+                                                    suite=persian.GENERATION)
+                                            except ERRORS as exc:
+                                                found.setdefault("persian_quality", {})["error"] = error_message(exc)
                             except ERRORS as exc:
                                 found.setdefault("quality", {})["error"] = error_message(exc)
                         worker.check()
@@ -318,7 +352,9 @@ def bench(args):
                            if not found.get(field, {}).get("executed")]
                 if missing:
                     raise WorkerError(f"{' and '.join(missing)} decision suite returned no scored cases")
-            if measured or quality.get("executed", 0) or "mrr" in quality:
+            localized = [found.get(field, {}) for field in ("persian_quality", "persian_image_quality")]
+            if (measured or quality.get("executed", 0) or "mrr" in quality
+                    or any(suite.get("executed", 0) or "mrr" in suite for suite in localized)):
                 found["status"] = "completed"
             else:
                 found.update(status="skipped", reason=quality.get("error") or
@@ -431,6 +467,8 @@ def main():
     prompts.add_argument("--few-shot", dest="quality_profile", action="store_const", const=FEW,
                          help="run only the quality prompts with worked examples")
     run.set_defaults(quality_profile=PAIRED)
+    run.add_argument("--persian", action="store_true",
+                     help="add offline Persian fixtures to the selected quality and speed workloads")
     run.add_argument("--code-tokens", type=positive, default=256, help="output token cap for programming quality cases")
     scopes = run.add_mutually_exclusive_group()
     scopes.add_argument("--quick-quality", dest="quality_scope", action="store_const", const="quick",
