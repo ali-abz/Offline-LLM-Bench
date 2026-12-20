@@ -124,10 +124,10 @@ def comparisons(run):
     for (task, scope, profile, area), cohorts in groups.items():
         rows = defaultdict(dict)
         versions = defaultdict(set)
-        for (language, version, _), entries in cohorts.items():
+        for cohort, ((language, version, _), entries) in enumerate(cohorts.items()):
             versions[language].add(" · ".join(str(s) for s in version[:2] if s))
             for index, result in summarize(entries).items():
-                rows[index][language] = result
+                rows[index][language] = dict(result, cohort=cohort)
         output.append(dict(task=task, scope=scope, profile=profile, area=area,
                            versions={k: sorted(v) for k, v in versions.items()}, rows=dict(rows)))
     return output

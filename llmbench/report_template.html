@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="15">
+<meta name="llmbench-report-layout" content="16">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -50,6 +50,20 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 .expected{border-inline-start:3px solid var(--teal);border-radius:4px}
 @media print{body{background:white}#theme,.actions,.filters,.evidence-controls,.report-links{display:none}.panel{break-inside:avoid}header,.fill{print-color-adjust:exact}main{padding:10px}}
 .report-links{flex-wrap:wrap}
+.score-tile{display:block;text-align:center;padding:5px 8px;min-width:65px;border-radius:4px;background:color-mix(in srgb,var(--teal) var(--score),var(--surface));print-color-adjust:exact}
+@media screen{:root:not([data-theme=light]) .score-tile{color:#0d2530;background:color-mix(in srgb,var(--teal) var(--score),#e2eef0)}}
+#chart-explorer .comparison-chart{margin-top:16px}
+.tradeoff-plot{height:250px;position:relative;margin:24px 23px 26px 52px;background:linear-gradient(to right,var(--line) 1px,transparent 1px) 0 0/25% 100%,linear-gradient(to top,var(--line) 1px,transparent 1px) 0 0/100% 25%;border-top:1px solid var(--line);border-right:1px solid var(--line)}
+.tradeoff-x,.tradeoff-y{position:absolute;font-size:11px;color:var(--muted);white-space:nowrap}
+.tradeoff-x{top:100%;margin-top:4px;transform:translateX(-50%)}
+.tradeoff-y{right:100%;margin-right:9px;transform:translateY(50%)}
+.tradeoff-point{position:absolute;transform:translate(-50%,50%);width:12px;height:12px;padding:0;border:1px solid var(--surface);background:var(--violet);border-radius:50%;print-color-adjust:exact}
+.tradeoff-point.frontier{background:var(--teal);outline:1px solid var(--teal);outline-offset:1px}
+.tradeoff-point:is(:hover,:focus-visible){z-index:2;outline:2px solid var(--ink);outline-offset:3px}
+.tradeoff-caption{text-align:center}
+.delta-track{position:relative;display:block;width:105px;height:9px;border-radius:4px;background:linear-gradient(to right,var(--bg) 49%,var(--muted) 49%,var(--muted) 51%,var(--bg) 51%);margin-top:5px}
+.delta-fill{position:absolute;height:100%;background:var(--teal);border-radius:4px;print-color-adjust:exact}
+.delta-fill.loss{background:var(--orange)}
 #stability .chart-controls label{min-width:0}
 #stability td{vertical-align:middle;font-variant-numeric:tabular-nums}
 .stability-name{min-width:140px;max-width:275px;overflow-wrap:anywhere;font-weight:600}
@@ -67,7 +81,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <header><span class="mark" aria-hidden="true">∿</span> Offline LLM Benchmark<button id="theme" type="button">Light theme</button></header>
 <main>
 <div class="hero"><h1>Offline Benchmark Report</h1><p class="muted">Quality, speed, and resource use from local GGUF runs.</p>
-<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a id="diagnostics-link" href="#diagnostics" hidden>Quality diagnostics</a><a id="stability-link" href="#stability" hidden>Language &amp; ranks</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
+<nav class="report-links" aria-label="Report sections"><a id="charts-link" href="#chart-explorer" hidden>Chart explorer</a><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a id="diagnostics-link" href="#diagnostics" hidden>Quality diagnostics</a><a id="stability-link" href="#stability" hidden>Language &amp; ranks</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
 <div class="filters">
 <label>Computer<select id="host"></select></label>
 <label>Placement<select id="mode"></select></label>
@@ -79,6 +93,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <section class="panel" id="metric-guide"></section>
 <section class="stations" id="stations" aria-label="Computers"></section>
 <section class="tiles" id="totals" aria-label="Run outcomes"></section>
+<section class="panel" id="chart-explorer" hidden></section>
 <div class="pair" id="throughput"><section class="panel" id="generation"></section><section class="panel" id="embedding"></section></div>
 <section class="panel" id="measurements"></section>
 <section class="panel" id="rescore" hidden></section>
@@ -982,6 +997,17 @@ function changeBar(value,total,loss=false) {
   track.append(fill); bar.append(element("span",String(value)),track);
   return bar;
 }
+function deltaBar(value) {
+  if(!Number.isFinite(value)) return "—";
+  const cell=element("div",(value>0?"+":"")+value.toFixed(1)+" pp");
+  const track=element("span",undefined,"delta-track");
+  const fill=element("span",undefined,"delta-fill"+(value<0?" loss":""));
+  fill.style.left=Math.min(50,50+value/2)+"%";
+  fill.style.width=Math.abs(value)/2+"%";
+  track.setAttribute("aria-hidden","true");
+  track.append(fill);cell.append(track);
+  return cell;
+}
 function qualityChart(pairs) {
   const group=element("section",undefined,"comparison-chart comparison-group");
   const [areaField,area]=chartField("Quality area",qualityScopes.map(([name])=>name));
@@ -1007,10 +1033,10 @@ function qualityChart(pairs) {
     paint();
     const signed=(n,suffix="")=>Number.isFinite(n)?(n>0?"+":"")+fmt(n)+suffix:"—";
     const rows=stats.map((row,index)=>({row,index})).filter(({index})=>model.selectedIndex===0||model.selectedIndex===index+1);
-    data.replaceChildren(table(["Model","Scored / planned","Zero-shot","Few-shot","Gains","Losses","Content passes",
+    data.replaceChildren(table(["Model","Scored / planned","Zero-shot","Few-shot","Net change","Gains","Losses","Content passes",
       "Bare JSON object","Δ prompt tokens","Δ prompt processing","Δ decode","Δ request"],
       rows.map(({row,index})=>[seriesLabel(model.options[index+1].textContent,index),rate(row.count,row.planned),
-        rate(row.zero,row.count),rate(row.few,row.count),
+        rate(row.zero,row.count),rate(row.few,row.count),deltaBar(100*(row.gains-row.losses)/row.count),
         changeBar(row.gains,row.count),changeBar(row.losses,row.count,true),row.checks("content_passed"),
         row.checks("format_passed"),signed(row.extra("prompt_tokens")),signed(row.extra("prompt_eval_s")," s"),
         signed(row.extra("decode_s")," s"),signed(row.extra("latency_s")," s")])));
@@ -1137,6 +1163,168 @@ function rescoreChanges(rows) {
     panel.append(details);
   }
 }
+const chartPercent = value => Number.isFinite(value) ? (100*value).toFixed(1)+"%" : "—";
+
+function scoreTile(value, caption=chartPercent(value)) {
+  const tile=element("span",caption,"score-tile");
+  tile.style.setProperty("--score",Math.round(68*value)+"%");
+  return tile;
+}
+
+function tradeoffChart(entries, axis, scoreLabel) {
+  const section=element("div",undefined,"comparison-chart");
+  const points=entries.filter(row=>Number.isFinite(row.x)&&row.x>=0);
+  const title=axis.label+" vs. "+scoreLabel;
+  section.append(element("h3",title));
+  if(!points.length) {
+    section.append(element("p","No measurements for this horizontal axis and selection.","muted small"));
+    return section;
+  }
+  const max=Math.max(...points.map(p=>p.x)) || 1;
+  const step=10**Math.floor(Math.log10(max/4));
+  const tick=Math.ceil(max/(4*step))*step;
+  const end=tick*4;
+  const limit=axis.higher?"higher":"lower";
+  const plot=element("div",undefined,"tradeoff-plot");
+  const readout=element("p","Focus or select a point to identify its model.","small");
+  readout.setAttribute("aria-live","polite");
+  for(let i=0;i<=4;i++) {
+    const x=element("span",fmt(i*tick),"tradeoff-x");
+    const y=element("span",i*25+"%","tradeoff-y");
+    x.style.left=i*25+"%";
+    y.style.bottom=i*25+"%";
+    plot.append(x,y);
+  }
+  const details=element("details");
+  const resultRows=[];
+  for(const p of points) {
+    const dominated=points.some(q=>
+      (axis.higher?q.x>=p.x:q.x<=p.x)&&q.score>=p.score&&(q.x!==p.x||q.score>p.score));
+    const point=element("button",undefined,"tradeoff-point"+(dominated?"":" frontier"));
+    const label=p.name+" · "+fmt(p.x)+" "+axis.unit+" · "+chartPercent(p.score)+(dominated?"":" · trade-off frontier");
+    point.type="button";
+    point.title=label;
+    point.setAttribute("aria-label",label);
+    point.style.left=100*p.x/end+"%";
+    point.style.bottom=100*p.score+"%";
+    for(const action of ["focus","click","pointerenter"]) point.addEventListener(action,()=>readout.textContent=label);
+    plot.append(point);
+    resultRows.push([p.name,fmt(p.x),chartPercent(p.score),dominated?"":"Frontier"]);
+  }
+  details.append(element("summary","Exact values · "+points.length+" models"),
+    table(["Model",axis.label+" ("+axis.unit+")",scoreLabel,"Trade-off"],resultRows));
+  section.append(element("p","Quality is on the vertical axis. "+limit[0].toUpperCase()+limit.slice(1)+
+    " "+axis.label.toLowerCase()+" is better. Outlined points mark models that no other plotted model beats on one axis while matching or beating them on the other.","muted small"),
+    plot,element("p",axis.label+" ("+axis.unit+")","tradeoff-caption small"),readout,details);
+  return section;
+}
+
+function chartExplorer(rows) {
+  const panel=byId("chart-explorer");
+  const groups=[];
+  runs.forEach((run,index)=>{
+    const models=new Set(rows.filter(row=>row.run===run).map(row=>row.m));
+    if(!models.size||run.settings.smoke) return;
+    const prefix=run.hardware.host+" · "+mode(run)+" · "+run.settings.context+" ctx · "+run.started_utc;
+    const stored=analyses[index].filter(group=>group.area===({generation:"Strict accuracy",embedding:"Recall@1",decision:"Accuracy"})[group.task]);
+    for(const base of stored) {
+      for(const lang of Object.keys(base.versions)) {
+        const cohorts=new Map();
+        for(const [id,stats] of Object.entries(base.rows)) {
+          const s=stats[lang];
+          if(!models.has(run.models[id])||!s?.n||s.n!==s.planned) continue;
+          if(!cohorts.has(s.cohort)) cohorts.set(s.cohort,[]);
+          cohorts.get(s.cohort).push(id);
+        }
+        let number=0;
+        for(const cohort of cohorts.values()) {
+          const category=({generation:"Instruct",embedding:"Embedding",decision:"Decision"})[base.task];
+          const areas=analyses[index].filter(a=>a.task===base.task&&a.scope===base.scope&&a.profile===base.profile);
+          const title=[category,lang==="en"?"English":"Persian",scopeName(base.scope),
+            base.profile?profileName(base.profile):null,prefix,cohorts.size>1?"Question set "+(++number):null].filter(Boolean).join(" · ");
+          const entries=cohort.map(id=>({
+            model:run.models[id],
+            cells:areas.map(a=>{
+              const stat=a.rows[id]?.[lang];
+              return stat?.n&&stat.n===stat.planned?stat:null;
+            }),
+          }));
+          groups.push({title,task:base.task,columns:areas.map(a=>a.area),entries});
+        }
+      }
+    }
+    const challengeGroups=new Map();
+    for(const m of models) {
+      if(!m.challenge?.directions?.length) continue;
+      const key=JSON.stringify([m.challenge.suite,m.challenge.document_count,m.challenge.directions.map(d=>[d.direction,d.count])]);
+      if(!challengeGroups.has(key)) challengeGroups.set(key,[]);
+      challengeGroups.get(key).push(m);
+    }
+    for(const models of challengeGroups.values()) {
+      const directions=models[0].challenge.directions;
+      for(const [metric,label] of [["ndcg5","nDCG@5"],["hit1","Hit@1"],["recall5","Recall@5"],["both_hit","Both phrasings hit@1"]]) {
+        groups.push({title:"Embedding search · "+label+" · "+prefix+" · "+models[0].challenge.suite,
+          task:"embedding", columns:directions.map(d=>d.direction),entries:models.map(model=>({
+            model,cells:model.challenge.directions.map(d=>({score:d[metric],n:d.count})),
+          }))});
+      }
+    }
+  });
+  groups.sort((a,b)=>b.entries.length-a.entries.length);
+  panel.hidden=byId("charts-link").hidden=!groups.length;
+  panel.replaceChildren();
+  if(!groups.length) return;
+  const [groupField,groupChoice]=chartField("Benchmark group",groups.map(g=>g.title));
+  const [sortField,sortChoice]=chartField("Score column",[]);
+  const [axisField,axisChoice]=chartField("Horizontal axis",[]);
+  const controls=element("div",undefined,"chart-controls");
+  const matrix=element("div"), graph=element("div");
+  controls.append(groupField,sortField,axisField);
+  panel.append(element("h2","Explore the results"),controls,matrix,graph);
+  const axesFor=g=>[
+    {label:"Model size",unit:"GiB",value:m=>m.metadata.size_bytes/1073741824},
+    {label:"Peak worker RAM",unit:"GiB",value:m=>peak([m],"rss_bytes")},
+    // Device samples include other processes using the GPU. Keep that explicit in the label.
+    {label:"Peak device VRAM used",unit:"GiB",value:m=>peak([m],"vram_used_bytes")},
+    ...({
+      generation:[[0,"Short-prompt decode speed","tokens/s"],[2,"Short-prompt time to first token","s"]],
+      embedding:[[3,"Batch throughput","texts/s"],[4,"Single-text latency","s"]],
+      decision:[],
+    })[g.task].map(([index,label,unit])=>({label,unit,higher:comparisonMetrics[index][3],
+      value:m=>comparisonMetrics[index][4](m.runs.filter(r=>phaseMatches(r)&&(r.status??"completed")==="completed"))})),
+  ].filter(axis=>g.entries.some(e=>Number.isFinite(axis.value(e.model))));
+  let axes;
+  const draw=()=>{
+    const group=groups[groupChoice.selectedIndex];
+    const column=sortChoice.selectedIndex;
+    const entries=group.entries.map(({model,cells})=>({name:model.metadata.id,cells,
+      score:cells[column]?.score,x:axes[axisChoice.selectedIndex]?.value(model)}))
+      .sort((a,b)=>(b.score??-1)-(a.score??-1)||a.name.localeCompare(b.name));
+    matrix.replaceChildren(element("h3","Score heatmap"),
+      element("p","Darker cells indicate higher scores. Hover over a cell for its question count. The selected column controls sorting and the chart below.","muted small"),
+      table(["Model",...group.columns],entries.map(row=>[element("div",row.name,"stability-name"),...row.cells.map(s=>{
+        if(!Number.isFinite(s?.score)) return "—";
+        const tile=scoreTile(s.score);
+        tile.title=s.n+" "+(s.passed==null?"queries":"scored · "+s.passed+" correct");
+        return tile;
+      })])));
+    graph.replaceChildren();
+    if(axes.length) graph.append(tradeoffChart(entries.filter(e=>Number.isFinite(e.score)),axes[axisChoice.selectedIndex],group.columns[column]));
+  };
+  const changeGroup=()=>{
+    const group=groups[groupChoice.selectedIndex];
+    sortChoice.replaceChildren(...group.columns.map(label=>element("option",label)));
+    axes=axesFor(group);
+    axisChoice.replaceChildren(...axes.map(axis=>element("option",axis.label)));
+    axisField.hidden=!axes.length;
+    draw();
+  };
+  groupChoice.addEventListener("change",changeGroup);
+  sortChoice.addEventListener("change",draw);
+  axisChoice.addEventListener("change",draw);
+  changeGroup();
+}
+
 function diagnosticsPanel(rows){
   const panel=byId("diagnostics");
   panel.replaceChildren();
@@ -1412,6 +1600,7 @@ function render() {
         element("span",m.status,"badge"+(m.status==="completed"?"":" bad")),m.reason];
     })));
   replace("resources",resources(rows));
+  chartExplorer(rows);
   diagnosticsPanel(rows);
   stabilityPanel();
   replace("comparison",comparisons(rows));
