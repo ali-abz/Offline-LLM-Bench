@@ -291,6 +291,10 @@ class Worker:
             if self.settings.get("disable_thinking") and self.model.get("thinking_control"):
                 options["chat_template_kwargs"] = {"enable_thinking": False}
             template = self.request("/apply-template", {"messages": messages, **options})
+            if options and not hasattr(self, "thinking_probe"):
+                enabled = self.request("/apply-template", {"messages": messages,
+                                      "chat_template_kwargs": {"enable_thinking": True}})
+                self.thinking_probe = "template changed" if enabled["prompt"] != template["prompt"] else "no template change"
             prompt = template["prompt"]
         prompt_tokens = self.token_count(prompt)
         if prompt_tokens + tokens > self.settings["context"]:
@@ -351,6 +355,7 @@ class Worker:
                 "stop_reason": final.get("stop_type"), "output": output,
                 **({"reasoning_tokens": reasoning} if type(reasoning) is int and reasoning >= 0 else {}),
                 **({"model_input": prompt, "thinking_control_requested": bool(options),
+                    "thinking_probe": getattr(self, "thinking_probe", "unavailable"),
                     "thinking_tags_observed": any(tag in output for tag in ("<think>", "</think>"))}
                    if chat else {})}
 
@@ -358,10 +363,16 @@ class Worker:
         counts = [self.token_count(text) for text in texts]
         if max(counts) > self.settings["context"] or max(counts) > self.settings["batch"]:
             raise WorkloadUnavailable("embedding input exceeds the context or physical batch limit")
+        if keep_vectors and sum(counts) > min(self.settings["context"], self.settings["batch"]):
+            # Quality requests can be split without changing timed throughput workloads.
+            mid = len(texts) // 2
+            return {"vectors": self.embed(texts[:mid], True)["vectors"] + self.embed(texts[mid:], True)["vectors"]}
         start = time.monotonic()
         with self.inference("/v1/embeddings", {"input": texts, "encoding_format": "float"}) as response:
             result = json.load(response)
         elapsed = time.monotonic() - start
+        if sorted(item["index"] for item in result["data"]) != list(range(len(texts))):
+            raise WorkerError("Embedding response indices are missing or duplicated")
         vectors = [item["embedding"] for item in sorted(result["data"], key=lambda item: item["index"])]
         if len(vectors) != len(texts) or not vectors or not vectors[0] or any(
                 len(vector) != len(vectors[0]) or not all(isinstance(value, (int, float)) and math.isfinite(value)

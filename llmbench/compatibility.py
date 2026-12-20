@@ -53,7 +53,7 @@ def completion(model):
     if model.get("status") != "completed":
         return
     issues = []
-    for field in ("quality", "persian_quality", "image_quality", "persian_image_quality"):
+    for field in ("quality", "persian_quality", "image_quality", "persian_image_quality", "matched_quality", "challenge"):
         suite = model.get(field) or {}
         if suite.get("error"):
             issues.append(f"{field}: {suite['error']}")

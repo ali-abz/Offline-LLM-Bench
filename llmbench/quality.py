@@ -3,7 +3,7 @@ import ast
 import json
 import re
 import urllib.error
-from . import codejudge, persian, persian_generation
+from . import codejudge, persian, persian_generation, matched, planning
 from .runtime import GENERATION_OPTIONS, WorkerError, WorkloadUnavailable
 
 LEGACY_VERSION = "generation-quality-v1"
@@ -12,7 +12,7 @@ ZERO = "zero-shot"
 FEW = "few-shot-v2"
 PAIRED = "paired"
 GRADER_VERSION = "grading-v4"
-GENERATION_SUITES = {LEGACY_VERSION, VERSION, *persian.GENERATION_SUITES}
+GENERATION_SUITES = {LEGACY_VERSION, VERSION, matched.VERSION, *persian.GENERATION_SUITES}
 QUICK_CASES = (1, 8, 9, 13, 16, 17, 23, 25, 28, 32, 33, 34, 36, 38, 42, 46)
 
 INSTRUCTIONS = [
@@ -161,6 +161,9 @@ def extraction_answer(output, expected, *, normalize=None):
 
 
 def fixtures(suite=VERSION):
+    if suite == matched.VERSION:
+        yield from matched.fixtures()
+        return
     if suite in persian.GENERATION_SUITES:
         yield from persian.GENERATION_CASES
         if suite == persian.GENERATION:
@@ -346,10 +349,15 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
     if not model.get("chat_template"):
         return {"suite": suite, **language, "error": "model has no native chat template"}
     requested = worker.settings.get("quality_scope", "full")
-    scope = "full" if previous is not None or requested == "full" else "quick"
+    scope = "full" if requested == "full" or suite == matched.VERSION or (
+        previous is not None and not worker.settings.get("resume_screen")) else "quick"
     work = [(case_id, case) for case_id, case in enumerate(fixtures(suite), 1)
             if scope == "full" or case_id in (range(1, 17) if language else QUICK_CASES)]
+    if worker.settings.get("smoke"):
+        scope, work = "smoke", work[:1]
     profile = worker.settings.get("quality_profile", "few-shot-v1" if worker.settings.get("few_shot") else ZERO)
+    if worker.settings.get("smoke"):
+        profile = ZERO
     profiles = (ZERO, FEW) if profile == PAIRED else (profile,)
     summary = {"suite": suite, **language, "grader": GRADER_VERSION, "scope": scope, "prompt_profile": profile, "cases": [],
                "passed": 0, "executed": 0, "total": len(work) * len(profiles),
@@ -357,11 +365,12 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
                "programming_questions": sum(case[0].startswith("programming-") for _, case in work),
                "profiles": list(profiles), "decoding": dict(GENERATION_OPTIONS)}
     if previous is not None:
-        if (previous.get("scope") != "quick" or previous.get("suite") != suite
+        if (previous.get("scope") not in {"quick", scope} or previous.get("suite") != suite
                 or previous.get("grader") != GRADER_VERSION or previous.get("profiles") != list(profiles)):
             raise ValueError("the saved Quick results do not match this quality configuration")
-        summary.update(cases=list(previous["cases"]), passed=previous["passed"], executed=previous["executed"],
-                       reused_attempts=len(previous["cases"]))
+        reused = [c for c in previous["cases"] if c.get("executed")]
+        summary.update(cases=reused, passed=sum(c["passed"] for c in reused), executed=len(reused),
+                       reused_attempts=len(reused))
     recorded = {(case["id"], case["profile"]) for case in summary["cases"]}
     for index, (case_id, (category, task, expected)) in enumerate(work, 1):
         for variant in profiles:
@@ -382,7 +391,7 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
                 record["examples"] = [{"request": request, "answer": answer}
                                       for request, answer in examples_for(category, expected, suite)]
             try:
-                answer = worker.complete(prompt, tokens=tokens, chat=True)
+                answer = planning.transient(worker, lambda: worker.complete(prompt, tokens=tokens, chat=True))
             except WorkloadUnavailable as exc:
                 outcome = {"executed": False, "passed": False, "skip_kind": "context", "reason": str(exc), **exc.details}
             except (WorkerError, urllib.error.HTTPError, TimeoutError) as exc:
@@ -407,28 +416,31 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
     return summary
 
 
-def quality_shortlist(models, profile):
-    """Keep all leaders in each scored category and prompt profile."""
+def quality_shortlist(models, profile, top=1, bilingual=False):
+    """Select the union of per-language, per-profile leaders, including cutoff ties."""
     profiles = (ZERO, FEW) if profile == PAIRED else (profile,)
-    quick = [(i, category) for i, (category, _, _) in enumerate(fixtures(), 1) if i in QUICK_CASES]
-    rankings = []
-    selected = {}
-    for label, category_prefix in (("JSON extraction", "extraction"), ("Programming", "programming-")):
-        required = {i for i, category in quick if category.startswith(category_prefix)}
-        for variant in profiles:
-            results = {}
-            for model in models:
-                quality = model.get("quality") or {}
-                if model.get("status") not in {"completed", "partial"} or quality.get("scope") != "quick":
-                    continue
-                answers = {case["id"]: case["passed"] for case in quality["cases"]
-                           if case.get("profile") == variant and case.get("executed") and case["id"] in required}
-                if set(answers) == required:
-                    results[model["metadata"]["id"]] = sum(answers.values())
-            best = max(results.values(), default=None)
-            leaders = [name for name, passed in results.items() if passed == best]
-            rankings.append({"category": label, "profile": variant, "score": best, "total": len(required),
-                             "eligible": len(results), "leaders": leaders})
-            for name in leaders:
-                selected.setdefault(name, "pending")
-    return {"rankings": rankings, "finalists": selected}
+    rankings, selected = [], {}
+    for field, language, suite, ids in [("quality", "English", VERSION, QUICK_CASES),
+                                       ("persian_quality", "Persian", persian.GENERATION, range(1, 17))]:
+        if language == "Persian" and not bilingual:
+            continue
+        quick = [(i, category) for i, (category, _, _) in enumerate(fixtures(suite), 1) if i in ids]
+        for label, prefix in (("Overall", ""), ("JSON extraction", "extraction"), ("Programming", "programming-")):
+            required = {i for i, category in quick if category.startswith(prefix)}
+            for variant in profiles:
+                scores = {}
+                for model in models:
+                    quality = model.get(field) or {}
+                    if model.get("status") not in {"completed", "partial"} or quality.get("scope") != "quick":
+                        continue
+                    answers = {c["id"]: c["passed"] for c in quality.get("cases", [])
+                               if c.get("profile") == variant and c.get("executed") and c["id"] in required}
+                    if set(answers) == required:
+                        scores[model["metadata"]["id"]] = sum(answers.values())
+                cutoff = sorted(scores.values(), reverse=True)[:top]
+                leaders = [name for name, value in scores.items() if value >= cutoff[-1]]
+                rankings.append(dict(category=f"{language} · {label}", profile=variant, score=min(cutoff, default=None),
+                                     total=len(required), eligible=len(scores), leaders=leaders))
+                for name in leaders:
+                    selected.setdefault(name, "pending")
+    return {"top": top, "rankings": rankings, "finalists": selected}

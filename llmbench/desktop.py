@@ -15,12 +15,12 @@ from PyQt6.QtCore import (QEvent, QItemSelectionModel, QObject, QPointF, QProces
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QPainter, QPalette, QPen, QPolygonF
 from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QPlainTextEdit,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QStyledItemDelegate,
     QStyle, QStyleOptionSpinBox, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QToolTip, QVBoxLayout, QWidget,
 )
 
-from . import hardware
+from . import hardware, planning
 from .image_decision import IMAGE_SCOPES
 
 MODEL_CATEGORIES = {
@@ -544,6 +544,11 @@ class Desktop(QMainWindow):
         self.start_summary = label("Select an eligible model to start.", "muted")
         self.start_summary.setWordWrap(True)
         actions.addWidget(self.start_summary, 2)
+        self.preflight_button = button("Preflight", self.preflight)
+        self.resume_button = button("Resume…", self.resume_run)
+        self.resume_button.setToolTip("Choose an original run.json after selecting the same models and settings.")
+        actions.addWidget(self.preflight_button)
+        actions.addWidget(self.resume_button)
         self.start_button = button("Start benchmark", self.start_run, "primary")
         actions.addWidget(self.start_button)
         layout.addWidget(action_bar)
@@ -686,6 +691,17 @@ class Desktop(QMainWindow):
         self.devices.model().item(2).setEnabled(False)
         self.devices.currentIndexChanged.connect(self.schedule_admission)
 
+        self.preset = QComboBox()
+        self.preset.addItem("Custom", "custom")
+        for key in planning.PRESETS:
+            self.preset.addItem(key.capitalize(), key)
+        self.preset.activated.connect(self.apply_preset)
+        self.top = QComboBox()
+        for value in (1, 3, 5):
+            self.top.addItem(f"Top {value} + ties", value)
+        self.challenge = QCheckBox("On")
+        self.challenge.setChecked(True)
+        self.challenge.toggled.connect(lambda on: self.challenge.setText("On" if on else "Off"))
         self.quality = QComboBox()
         self.load_quality_choices()
         self.quality.currentIndexChanged.connect(self.schedule_admission)
@@ -698,10 +714,13 @@ class Desktop(QMainWindow):
         self.paired_quality.toggled.connect(lambda checked: self.paired_quality.setText("On" if checked else "Off"))
 
         for name, field, hint in (
+            ("Preset", self.preset, "Smoke checks one case. Quick screens. Balanced advances leaders. Thorough runs all questions. Performance measures speed only."),
             ("Device", self.devices, "Use system memory on CPU, verified CUDA placement on GPU, or split layers across both."),
             ("Context", self.context, "How much input and output the model can hold at once. Larger contexts use more memory."),
             ("Output tokens", self.tokens, "Maximum length of a generated answer. Tokens are pieces of words."),
             ("Quality tests", self.quality, "Choose what to score. Quick uses fewer questions. Off lets you run just the speed tests."),
+            ("Finalists", self.top, "Advance this many models per language, profile and metric, including ties at the cutoff."),
+            ("Search challenge", self.challenge, "Tests paraphrases, near misses and multiple relevant passages. Include Persian for both cross-language directions."),
             ("Compare examples", self.paired_quality, "Answer each quality question twice: once on its own and once with two worked examples. Turn this off for zero-shot only."),
             ("Include Persian", self.include_persian, "Adds 82 Instruct questions, 56 retrieval queries or 48 text decisions. Quick uses 16 Instruct or text decision cases. Image adds 16 Persian questions."),
             ("Speed tests", self.speed, "Measure throughput and latency with extra requests. With speed off, quality needs only one model load."),
@@ -724,7 +743,10 @@ class Desktop(QMainWindow):
         ):
             self.add_setting(advanced, name, field, hint)
 
-        self.config_fields = [self.devices, self.context, self.tokens, self.batch, self.threads, self.speed, self.consecutive,
+        for control in (self.speed, self.include_persian, self.paired_quality, self.challenge, self.retry_truncated):
+            control.clicked.connect(lambda: self.preset.setCurrentIndex(0))
+        self.quality.activated.connect(lambda: self.preset.setCurrentIndex(0))
+        self.config_fields = [self.preset, self.top, self.challenge, self.devices, self.context, self.tokens, self.batch, self.threads, self.speed, self.consecutive,
                               self.independent, self.reserve, self.quality, self.paired_quality, self.include_persian, self.code_tokens, self.timeout,
                               self.json_tokens, self.reasoning_tokens, self.retry_truncated, self.disable_thinking,
                               self.gpu_layers, self.gpu_reserve]
@@ -787,6 +809,9 @@ class Desktop(QMainWindow):
         row.addWidget(self.live_model, 1)
         self.live_elapsed = label("", "muted")
         row.addWidget(self.live_elapsed)
+        self.snapshot = button("Partial report", self.partial_report)
+        self.snapshot.setEnabled(False)
+        row.addWidget(self.snapshot)
         self.stop = button("Stop run", self.stop_run, "danger")
         self.stop.setEnabled(False)
         row.addWidget(self.stop)
@@ -1134,13 +1159,29 @@ class Desktop(QMainWindow):
             hint = {
                 "image": "Score 16 labeled images. Requires d1-2B with its local vision projector.",
                 "both": "Score 32 text questions and 16 labeled images with one model load. Requires a vision projector.",
-                "shortlist": "Screen with 16 questions, then finish the full suite for the JSON and programming leaders.",
+                "shortlist": "Screen with 16 questions, then advance overall, JSON and programming leaders in each language.",
             }.get(scope)
             if hint:
                 self.quality.setItemData(self.quality.count() - 1, hint, Qt.ItemDataRole.ToolTipRole)
         index = self.quality.findData(self.quality_choices.get(self.model_category, "full"))
         self.quality.setCurrentIndex(max(0, index))
         self.quality.blockSignals(False)
+
+    def apply_preset(self, index):
+        key = self.preset.itemData(index)
+        if key == "custom":
+            return
+        scope, speed = planning.PRESETS[key]
+        if self.quality.findData(scope) < 0:
+            scope = "quick" if scope == "shortlist" and self.model_category == "decision" else "full"
+        self.quality.setCurrentIndex(self.quality.findData(scope))
+        self.speed.setChecked(speed)
+        self.paired_quality.setChecked(key != "smoke")
+        self.challenge.setChecked(key != "smoke")
+        if key == "smoke":
+            self.include_persian.setChecked(False)
+            self.retry_truncated.setChecked(False)
+        self.refresh_admission()
 
     def speed_enabled(self):
         return self.speed.isChecked() and self.quality.currentData() not in IMAGE_SCOPES
@@ -1155,6 +1196,7 @@ class Desktop(QMainWindow):
             return
         self.quality_choices[self.model_category] = self.quality.currentData()
         self.model_category = task
+        self.preset.setCurrentIndex(0)
         self.load_quality_choices()
         self.show_setting_hint("Setting help", "Focus a field or select its ? button for an explanation.")
         if self.models:
@@ -1329,6 +1371,8 @@ class Desktop(QMainWindow):
         image = self.quality.currentData() in IMAGE_SCOPES
         generation = self.model_category in {"generation", "all"}
         quality = self.quality.currentData() != "off"
+        self.basic_settings.setRowVisible(self.top, generation and self.quality.currentData() == "shortlist")
+        self.basic_settings.setRowVisible(self.challenge, self.model_category in {"embedding", "all"} and quality)
         self.basic_settings.setRowVisible(self.tokens, generation)
         self.basic_settings.setRowVisible(self.paired_quality, generation and quality)
         for field in (self.code_tokens, self.json_tokens, self.reasoning_tokens, self.retry_truncated, self.disable_thinking):
@@ -1353,6 +1397,8 @@ class Desktop(QMainWindow):
                    "Enable quality tests or speed tests" if not (quality or speed) else
                    "Set at least one speed repeat" if speed and not repeats else
                    "Choose an output folder" if not self.output_path.text().strip() else "")
+        self.preflight_button.setEnabled(not blocked)
+        self.resume_button.setEnabled(not blocked)
         self.start_button.setEnabled(not blocked)
         self.start_button.setToolTip(blocked)
         workloads = [self.quality.currentText()] if quality else []
@@ -1372,7 +1418,63 @@ class Desktop(QMainWindow):
         self.open_selected_button.setEnabled(
             not self.reporting and not self.running and len(self.result_table.selectionModel().selectedRows()) == 1)
 
-    def start_run(self):
+    def preflight(self):
+        if not self.start_button.isEnabled():
+            return
+        args = self.run_arguments(self.runnable(), self.resolve_runtime(), Path(self.output_path.text()).expanduser())
+        self.reporting = True
+        self.update_controls()
+        self.footer.setText("Checking the selection and reading file hashes without loading models…")
+        command = Command(self, [*args, "--preflight-only"])
+        command.done.connect(self.preflight_done)
+        command.start()
+
+    def preflight_done(self, status, data, error):
+        self.reporting = False
+        self.update_controls()
+        if self.closing:
+            self.close()
+            return
+        if status:
+            self.footer.setText(error or "Preflight failed")
+            return
+        result = json.loads(data)
+        description = (f"{result['eligible']} eligible, unique files out of {result['models']} selected"
+                       f"\n{result['gpu'] or 'CPU'} · {gib(result['disk_free'])} free disk"
+                       f"\nRough estimate {result['estimate_s']/60:.1f} minutes before retries or finalist rounds."
+                       "\nActual token counts and loading require a live worker.")
+        self.footer.setText(description.splitlines()[0])
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Benchmark preflight")
+        dialog.setText(description)
+        dialog.setInformativeText(f"{len(result['issues'])} warnings · Open details for the runtime and checks.")
+        dialog.setDetailedText("\n".join([result["runtime"], *result["issues"]]))
+        dialog.exec()
+
+    def resume_run(self):
+        filename, _ = QFileDialog.getOpenFileName(self, "Resume using the same selection and settings",
+                                                  self.output_path.text(), "Original checkpoint (run.json)")
+        if filename:
+            self.start_run(resume=Path(filename).parent)
+
+    def partial_report(self):
+        path = self.run_dir / "run.json"
+        if not path.is_file():
+            self.footer.setText("Waiting for the first checkpoint.")
+            return
+        self.snapshot.setEnabled(False)
+        target = self.run_dir / "partial-report.html"
+        command = Command(self, ["report", str(path), "--out", str(target)])
+        def ready(status, _, error):
+            self.snapshot.setEnabled(self.running)
+            if status:
+                self.footer.setText(error)
+            else:
+                self.launch_report(target)
+        command.done.connect(ready)
+        command.start()
+
+    def start_run(self, checked=False, *, resume=None):
         self.refresh_timer.stop()
         self.refresh_admission()
         if not self.start_button.isEnabled():
@@ -1388,9 +1490,9 @@ class Desktop(QMainWindow):
         if runtime is None:
             self.footer.setText("The selected llama-server executable is unavailable.")
             return
-        self.run_dir = base / name
+        self.run_dir = resume or base / name
         try:
-            self.run_dir.mkdir(parents=True, exist_ok=False)
+            self.run_dir.mkdir(parents=True, exist_ok=bool(resume))
         except OSError as exc:
             self.footer.setText(f"Could not create the run folder: {exc}")
             return
@@ -1414,12 +1516,26 @@ class Desktop(QMainWindow):
         self.running = True
         self.follow_live.setEnabled(True)
         self.stop.setEnabled(True)
+        self.snapshot.setEnabled(True)
+        self.eta = None
+        if resume:
+            self.cancel_file = self.run_dir / f".cancel-{uuid.uuid4().hex}"
         self.footer.setText(f"Run data will be saved in {self.run_dir}")
         self.goto(2)
         self.update_controls()
+        arguments = self.run_arguments(chosen, runtime, self.run_dir)
+        arguments.extend(["--events", "--cancel-file", str(self.cancel_file)])
+        if resume:
+            arguments.append("--resume")
+        command = Command(self, arguments, events=True)
+        command.received.connect(self.run_event)
+        command.done.connect(self.run_done)
+        command.start()
+
+    def run_arguments(self, chosen, runtime, output):
         arguments = [
-            "run", str(self.scanned_folder), "--out", str(self.run_dir), "--runtime", runtime,
-            "--events", "--cancel-file", str(self.cancel_file), *self.settings_args(),
+            "run", str(self.scanned_folder), "--out", str(output), "--runtime", runtime,
+            *self.settings_args(),
             "--threads", str(self.threads.value()), "--consecutive", str(self.consecutive.value()),
             "--independent", str(self.independent.value()), "--code-tokens", str(self.code_tokens.value()),
             "--timeout", str(self.timeout.value()), "--quality" if (self.quality.currentData() != "off") else "--no-quality",
@@ -1428,7 +1544,7 @@ class Desktop(QMainWindow):
         if self.quality.currentData() == "quick":
             arguments.append("--quick-quality")
         elif self.quality.currentData() == "shortlist":
-            arguments.append("--quick-then-full")
+            arguments.extend(["--quick-then-full", "--top", str(self.top.currentData())])
         elif self.quality.currentData() == "image":
             arguments.append("--image-decisions")
         elif self.quality.currentData() == "both":
@@ -1446,12 +1562,13 @@ class Desktop(QMainWindow):
                 arguments.append("--retry-truncated")
             if self.disable_thinking.isChecked():
                 arguments.append("--disable-thinking")
+        if self.preset.currentData() == "smoke":
+            arguments.extend(["--preset", "smoke"])
+        if self.model_category == "embedding" and not self.challenge.isChecked():
+            arguments.append("--basic-retrieval")
         for model in chosen:
             arguments.extend(["--model-id", model])
-        command = Command(self, arguments, events=True)
-        command.received.connect(self.run_event)
-        command.done.connect(self.run_done)
-        command.start()
+        return arguments
 
     def update_elapsed(self):
         if self.run_started_at is None:
@@ -1468,6 +1585,8 @@ class Desktop(QMainWindow):
             elapsed += f" total  ·  {clock(now - self.action_started_at)} this step"
         else:
             elapsed += " total"
+        if self.running and getattr(self, "eta", None):
+            elapsed += " · ~" + clock(max(0, self.eta-now)) + " left in stage"
         self.live_elapsed.setText(elapsed)
 
     def set_step(self, title, detail=""):
@@ -1590,7 +1709,10 @@ class Desktop(QMainWindow):
             self.set_step("Rechecking the GGUF folder", "The CLI verifies that the selected files still exist.")
         elif event == "run_started":
             self.model_count = data["models"]
+        elif event == "eta":
+            self.eta = time.monotonic() + data["seconds"]
         elif event == "shortlist_selected":
+            self.eta = None
             finalists = data["models"]
             detail = ", ".join(finalists) if finalists else "No model had a complete score in a screening category."
             self.set_step(f"Quick screening selected {len(finalists)} finalists", detail)
@@ -1732,6 +1854,7 @@ class Desktop(QMainWindow):
 
     def run_done(self, status, _, error):
         self.running = False
+        self.snapshot.setEnabled(False)
         self.elapsed_timer.stop()
         self.follow_live.setEnabled(not self.following_preview)
         self.update_elapsed()
@@ -1747,7 +1870,7 @@ class Desktop(QMainWindow):
         if error:
             self.activity.appendPlainText(error)
         data = self.run_dir / "run.json"
-        if data.is_file() and self.add_run_paths([data]):
+        if status != 2 and data.is_file() and self.add_run_paths([data]):
             self.result_status.setText(f"{title} · Building the offline report…")
             self.generate_report([data], self.run_dir / "report.html")
             if status != 0 and not self.closing:
@@ -1878,7 +2001,7 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def is_current_report(report):
-        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="14"')
+        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="15"')
 
     @staticmethod
     def report_has_marker(report, marker):

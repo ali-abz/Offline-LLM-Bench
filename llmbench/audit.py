@@ -74,7 +74,7 @@ def enrich(run):
             for entry in model.get("runs", []):
                 if entry.get("workload") in PERFORMANCE_INPUTS:
                     entry.setdefault("inputs", PERFORMANCE_INPUTS[entry["workload"]])
-        for field in ("quality", "persian_quality"):
+        for field in ("quality", "persian_quality", "matched_quality"):
             quality = model.get(field)
             if not quality:
                 continue

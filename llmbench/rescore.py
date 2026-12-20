@@ -19,7 +19,7 @@ def rescore(source, output):
     run = read_run(source)
     compared = improved = regressed = 0
     for model in run["models"]:
-        for field in ("quality", "persian_quality"):
+        for field in ("quality", "persian_quality", "matched_quality"):
             quality = model.get(field) or {}
             suite = quality.get("suite")
             if suite not in GENERATION_SUITES or not isinstance(quality.get("cases"), list):

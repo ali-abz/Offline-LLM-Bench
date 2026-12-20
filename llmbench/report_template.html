@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="14">
+<meta name="llmbench-report-layout" content="15">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -67,7 +67,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <header><span class="mark" aria-hidden="true">∿</span> Offline LLM Benchmark<button id="theme" type="button">Light theme</button></header>
 <main>
 <div class="hero"><h1>Offline Benchmark Report</h1><p class="muted">Quality, speed, and resource use from local GGUF runs.</p>
-<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a id="stability-link" href="#stability" hidden>Language &amp; ranks</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
+<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a id="diagnostics-link" href="#diagnostics" hidden>Quality diagnostics</a><a id="stability-link" href="#stability" hidden>Language &amp; ranks</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
 <div class="filters">
 <label>Computer<select id="host"></select></label>
 <label>Placement<select id="mode"></select></label>
@@ -89,6 +89,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <section class="panel" id="shortlist" hidden></section>
 <section class="panel" id="outcomes"></section>
 <section class="panel" id="resources"></section>
+<section class="panel" id="diagnostics" hidden></section>
 <section class="panel" id="stability" hidden></section>
 <section class="panel" id="comparison"></section>
 <section class="panel" id="prompt-comparison" hidden></section>
@@ -120,7 +121,7 @@ const metricHints = {
   "Prompt profile": "Zero-shot uses the task alone. Few-shot adds worked examples. Paired quality sends both prompts, zero-shot first, for each question.",
   "Run phase": "The first request runs after loading a worker. A resident repeat keeps the model loaded. An independent repeat loads a fresh worker.",
   "Speed tests": "Extra throughput and latency workloads, with their own repeats. Quality still records individual answer timings.",
-  "Include Persian": "Adds localized workloads and separate quality scores. Quick → Full still selects finalists using the English screening scores.",
+  "Include Persian": "Adds localized workloads and separate quality scores. New Quick → Full runs select leaders separately for each language.",
   "Quality scope": "Quick uses 16 fixed questions. Full uses all 48. Quick → Full screens with Quick and continues the JSON and programming leaders. Embedding quality uses a fixed retrieval suite. Both runs 32 text and 16 image decisions with one load.",
   "Workload": "The fixed test input and action, such as a short prompt, a long prompt, or a batch of texts to embed.",
   "Repeat": "One timed execution of the same workload. The median is the middle result, and the range shows the fastest and slowest values.",
@@ -266,7 +267,7 @@ const profileName = profile => profile==="paired"?"Paired quality":profile?.star
 const hasGeneration = run => run.models.some(model=>model.metadata.task==="generation");
 const runProfile = run => run.settings.quality===false?"Quality off":
   run.settings.quality_scope==="both"?"Text + image decisions":run.settings.quality_scope==="image"?"Image decisions":hasGeneration(run)?profileName(profileOf(run)):run.models.some(model=>model.metadata.task==="decision")?"Decision quality":"Retrieval quality";
-const scopeName = scope => scope==="both"?"Text + image decisions":scope==="image"?"Image decisions":scope==="shortlist"?"Quick → Full":scope==="quick"?"Quick screening":"Full suite";
+const scopeName = scope => scope==="smoke"?"Smoke check": scope==="both"?"Text + image decisions":scope==="image"?"Image decisions":scope==="shortlist"?"Quick → Full":scope==="quick"?"Quick screening":"Full suite";
 const qualityScopes = [
   ["All quality",()=>true],["JSON extraction",c=>c.category==="extraction"],
   ["Short reasoning",c=>c.category==="reasoning"],["Answers from a passage",c=>c.category==="grounded"],
@@ -510,7 +511,7 @@ function decisionPanel(rows, image=false, localized=false) {
 function shortlistPanel(runs) {
   const section=element("div");
   section.append(element("h2","Quick screening and finalists"),
-    element("p","The highest strict score in each category and prompt profile advances, including ties. Ranking requires a scored answer for every Quick question in that category and profile. Finalists reuse their Quick results in the full suite.","muted"));
+    element("p","Models at or above the strict cutoff advance in each language, category and profile, including ties. Ranking requires a scored answer for every Quick question in that category and profile. Finalists reuse their Quick results in the full suite.","muted"));
   for(const run of runs) {
     const data=run.shortlist;
     section.append(element("h3",run.hardware.host+" · "+mode(run)+" · "+run.settings.context+" context · "+run.started_utc));
@@ -518,7 +519,7 @@ function shortlistPanel(runs) {
       section.append(element("p","Quick screening stopped before finalists were selected.","muted"));
       continue;
     }
-    section.append(table(["Category","Prompt","Top Quick score","Models eligible","Advanced"],
+    section.append(table(["Category","Prompt","Quick cutoff","Models eligible","Advanced"],
       data.rankings.map(row=>[row.category,profileName(row.profile),row.score==null?"—":rate(row.score,row.total),
         row.eligible,row.leaders.join(", ")||"—"])));
     const models=run.models.filter(m=>Object.hasOwn(data.finalists,m.metadata.id));
@@ -633,11 +634,12 @@ function comparisonGroups(rows) {
   const groups=new Map();
   for(const {run,m} of rows.filter(row=>["completed","partial"].includes(row.m.status))) {
     const s=run.settings;
+    if(s.smoke) continue;
     const task=m.metadata.task??"unknown";
     const q=m.quality?.suite??"quality not measured";
     const scope=m.quality?.scope??s.quality_scope??"full";
     const key=JSON.stringify([run.hardware.host,run.hardware.cpu,run.hardware.os,s.gpu?.name,s.mode,s.context,s.batch,s.threads,s.tokens,
-      s.code_tokens??s.tokens,s.json_tokens??s.tokens,s.reasoning_tokens??s.tokens,!!s.disable_thinking,!!s.retry_truncated,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,!!s.include_persian,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
+      s.code_tokens??s.tokens,s.json_tokens??s.tokens,s.reasoning_tokens??s.tokens,!!s.disable_thinking,!!s.retry_truncated,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,!!s.include_persian,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,[...new Set(m.runs.map(r=>r.prompt_records).filter(n=>n!=null))],
       scope,m.quality?.grader??"grading-v1"]);
     if(!groups.has(key)) groups.set(key,{run,q,task,scope,grader:m.quality?.grader,models:new Map()});
     const group=groups.get(key);
@@ -835,8 +837,17 @@ function evidence(rows) {
   for(const {run,m} of rows) {
     const group=element("details",undefined,"evidence-model");
     group.appendChild(element("summary",m.metadata.id+" · "+run.hardware.host+" · "+mode(run)+" · "+runProfile(run)+" · "+run.started_utc));
-    for(const q of [m.quality,m.image_quality,m.persian_quality,m.persian_image_quality].filter(Boolean)) {
-      const language=q.language==="fa"?"Persian ":"";
+    for(const q of [m.quality,m.image_quality,m.persian_quality,m.persian_image_quality,m.matched_quality,m.challenge].filter(Boolean)) {
+      const language=q===m.matched_quality?"Matched English ":q.language==="fa"?"Persian ":"";
+      if(q===m.challenge){
+        group.append(element("h3","Search challenge"));
+        for(const c of q.queries??[]) group.append(caseDetails(c.direction+" · "+c.variant+" · first relevant rank "+c.rank,[
+          ["Query",c.prompt],["Complete answer",c.expected,"expected"],["Partial answer",c.partial],
+          ["Top five · grade 2 complete, 1 partial, 0 irrelevant",c.top.map((doc,i)=>c.relevance[i]+" · "+c.top_scores[i].toFixed(4)+" · "+doc).join("\n")],
+          ["nDCG@5",fmt(c.ndcg5)],["Margin",fmt(c.margin)]
+        ],c.test_ref));
+        continue;
+      }
       if(m.metadata.task==="decision") {
         if(Array.isArray(q.cases)) {
           group.append(element("h3",language+(q.scope==="image"?"Image decisions":"Decision quality")));
@@ -896,7 +907,7 @@ function evidence(rows) {
       for(const r of m.runs.filter(phaseMatches)) {
         const measured=r.status==="skipped"?r.reason:[secs(r.latency_s),Number.isFinite(r.decode_tps)?fmt(r.decode_tps)+" tokens/s":null,
           Number.isFinite(r.texts_per_s)?fmt(r.texts_per_s)+" texts/s":null,r.dimensions?r.dimensions+" dimensions":null].filter(Boolean).join(" · ");
-        group.appendChild(caseDetails(r.workload+" · repeat "+r.repeat+" · "+(r.status??"completed"),[
+        group.appendChild(caseDetails(r.workload+(r.prompt_records!=null?" · "+r.prompt_records+" records":"")+" · repeat "+r.repeat+" · "+(r.status??"completed"),[
           ["Input",r.inputs?.join("\n\n")],["Model output",r.output??r.selected??(r.workload.startsWith("generation")?"Output unavailable in this run file.":null)],
           ["Option probabilities",r.probabilities?JSON.stringify(r.probabilities,null,2):null],
           ["First vector values",r.vector_preview?.map(value=>value.toFixed(5)).join(", ")],["Result",measured]
@@ -1115,7 +1126,7 @@ function rescoreChanges(rows) {
       panel.append(block);
     }
     const changed=[];
-    for(const m of models) for(const key of ["quality","persian_quality"]) {
+    for(const m of models) for(const key of ["quality","persian_quality","matched_quality"]) {
       const cases=m[key]?.cases;
       if(!Array.isArray(cases)) continue;
       for(const c of cases) if(c.original_grade && c.original_grade.passed!==c.passed)
@@ -1126,6 +1137,73 @@ function rescoreChanges(rows) {
     panel.append(details);
   }
 }
+function diagnosticsPanel(rows){
+  const panel=byId("diagnostics");
+  panel.replaceChildren();
+  const metrics=[], pairs=[], searches=[], errors=[];
+  const pct=n=>Number.isFinite(n)?(100*n).toFixed(1)+"%":"—";
+  for(const {run,m} of rows){
+    const name=m.metadata.id, host=run.hardware.host+" · "+run.started_utc;
+    if(m.challenge?.error) errors.push(name+" · "+m.challenge.error);
+    for(const result of m.challenge?.directions??[]) searches.push([host,name,result.direction,result.count,
+      pct(result.hit1),pct(result.recall5),fmt(result.reciprocal),fmt(result.ndcg5),pct(result.both_hit),
+      (100*result.paraphrase_drop).toFixed(1)+" pp",result.margin.toFixed(3)]);
+    if(m.metadata.task!=="generation"||run.settings.smoke) continue;
+    for(const [language,q] of [["EN",m.quality],["FA",m.persian_quality]]){
+      if(!Array.isArray(q?.cases)) continue;
+      const done=q.cases.filter(c=>c.executed);
+      const scored=done.filter(c=>c.passed);
+      const textual=done.filter(c=>["instructions","grounded","reasoning","colloquial","language","correction"].includes(c.category));
+      const scripts=textual.map(c=>[...(c.output??"")].filter(ch=>/\p{L}/u.test(ch))).filter(chars=>chars.length>=5);
+      const script=language==="FA"?/\p{Script=Arabic}/u:/\p{Script=Latin}/u;
+      const adherent=scripts.filter(chars=>chars.filter(ch=>script.test(ch)).length/chars.length>=.8);
+      const repeated=done.filter(c=>{
+        const words=(c.output??"").toLowerCase().split(/\s+/);
+        const grams=words.slice(3).map((_,i)=>words.slice(i,i+4).join(" "));
+        return grams.length>=9&&new Set(grams).size<=.7*grams.length;
+      });
+      const surplus=done.filter(c=>!c.passed&&c.content_passed&&c.stop_reason!=="limit");
+      const zero=new Map(done.filter(c=>c.profile==="zero-shot").map(c=>[c.id,c.passed]));
+      const paired=done.filter(c=>c.profile?.startsWith("few")&&zero.has(c.id));
+      const dependent=paired.filter(c=>c.passed&&!zero.get(c.id));
+      const bytes=m.metadata.size_bytes;
+      const probes=[...new Set(done.map(c=>c.thinking_probe).filter(Boolean))].join(", ");
+      metrics.push([host,name,language,scopeName(q.scope),rate(scored.length,done.length),
+        rate(adherent.length,scripts.length),rate(repeated.length,done.length),rate(surplus.length,done.length),
+        fmt(median(scored.map(c=>c.output_tokens))),rate(dependent.length,paired.length),
+        bytes&&done.length?fmt(100*scored.length/done.length/(bytes/1073741824)):"—",probes||"—",
+        done.filter(c=>c.thinking_tags_observed).length]);
+    }
+    const en=m.matched_quality?.cases, fa=m.persian_quality?.cases;
+    if(!Array.isArray(en)||!Array.isArray(fa)) continue;
+    for(const profile of new Set(en.map(c=>c.profile))){
+      const matching=en.filter(c=>c.profile===profile).map(c=>[c,fa.find(a=>a.profile===profile&&a.id===c.id+3)]);
+      const valid=matching.filter(([a,b])=>a.executed&&b?.executed);
+      const inspect=element("details");
+      inspect.append(element("summary","Compare "+valid.length+" pairs"),table(["Task","English","Persian"],
+        valid.map(([a,b])=>[a.category,...[a,b].map(c=>{const cell=element("div",caseResult(c)+" ");cell.append(testLink(c.test_ref));return cell;})])));
+      pairs.push([host,name,profileName(profile),rate(valid.filter(([a])=>a.passed).length,valid.length),
+        rate(valid.filter(([,b])=>b.passed).length,valid.length),valid.filter(([a,b])=>a.passed&&b.passed).length,
+        valid.filter(([a,b])=>a.passed&&!b.passed).length,valid.filter(([a,b])=>!a.passed&&b.passed).length,inspect]);
+    }
+  }
+  panel.hidden=byId("diagnostics-link").hidden=!(metrics.length||pairs.length||searches.length||errors.length);
+  if(searches.length||errors.length){
+    panel.append(element("h2","Embedding search challenge"),
+      element("p","Each direction runs 12 questions and 12 paraphrases against 48 passages. Two results per query are relevant. The best passage answers both parts, the other only one. Hit@1 accepts either. Recall@5 measures the fraction of both found. nDCG@5 rewards putting the complete answer first.","muted small"),
+      element("p","Both hit measures how often the original and paraphrase both find a relevant first result. Drop is original minus paraphrase Hit@1. A negative margin means an irrelevant passage outranked both relevant ones. Open the transcripts for the five nearest passages.","muted small"),
+      table(["Computer","Model","Query → documents","Queries","Hit@1","Recall@5","MRR","nDCG@5","Both hit","Drop","Mean margin"],searches));
+    for(const error of errors) panel.append(element("p",error,"bad"));
+  }
+  if(pairs.length) panel.append(element("h2","Matched bilingual questions"),
+    element("p","Twelve English counterparts reuse the Persian facts and scoring rules, including equivalent localized answers. Only pairs with two executed attempts count. These additional English questions stay separate from the main rankings.","muted small"),
+    table(["Computer","Model","Profile","EN","FA","Both pass","EN only","FA only","Evidence"],pairs));
+  if(metrics.length) panel.append(element("h2","Answer efficiency and behavior"),
+    element("p","Script match checks for at least 80% expected-script letters in prose with five or more letters. Repetition flags at least 30% repeated four-word sequences in replies of 12 or more words. Extra format flags correct content rejected by strict checks before the token cap. These are review signals, not semantic grades.","muted small"),
+    element("p","Tokens per pass is the median output length of correct answers. Example gains count paired questions that pass only with examples. Points/GiB divides strict accuracy in percentage points by GGUF size on disk. A template change shows that the thinking switch altered the prompt. Hidden reasoning cannot be verified from the output.","muted small"),
+    table(["Computer","Model","Language","Scope","Strict","Script match","Repetition","Extra format","Tokens per pass","Example gains","Points/GiB","Thinking probe","Visible thinking tags"],metrics));
+}
+
 function stabilityPanel() {
   const panel=byId("stability");
   panel.replaceChildren();
@@ -1264,6 +1342,9 @@ function render() {
         (run.settings.code_tokens??run.settings.tokens)+" programming tokens · ":"")+runProfile(run),"muted small"),
       element("div",run.settings.speed===false?"Speed tests off":"Speed tests on","muted small"),
       element("div",[run.runtime_path,run.runtime].filter(Boolean).join(" · "),"muted small"),runSettings(run.settings,hasGeneration(run)));
+    if(run.settings.smoke) station.append(element("p","Smoke check · for runtime validation only","recommendation"));
+    const retries=run.models.flatMap(m=>m.workers??[]).reduce((n,w)=>n+(w.transport_retries??0),0);
+    if(retries) station.append(element("p","Transport retries · "+retries,"small"));
     if(run.rescore) station.append(element("p","Rescored from saved answers · "+run.rescore.grader+" · "+
       run.rescore.answers+" answers reviewed · "+run.rescore.fail_to_pass+" fail → pass · "+
       run.rescore.pass_to_fail+" pass → fail","small recommendation"));
@@ -1331,6 +1412,7 @@ function render() {
         element("span",m.status,"badge"+(m.status==="completed"?"":" bad")),m.reason];
     })));
   replace("resources",resources(rows));
+  diagnosticsPanel(rows);
   stabilityPanel();
   replace("comparison",comparisons(rows));
   replace("prompt-comparison",promptComparison());

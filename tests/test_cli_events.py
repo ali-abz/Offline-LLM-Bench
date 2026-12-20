@@ -178,7 +178,7 @@ class BenchmarkEventTests(unittest.TestCase):
                   patch("llmbench.__main__.hardware.cuda_device", return_value=gpu),
                   patch("llmbench.__main__.hardware.refresh_cuda", side_effect=[gpu, gpu, larger_headroom] * 2),
                   patch("llmbench.__main__.hardware.memory", return_value={"available": 12 * GIB}),
-                  patch("llmbench.__main__.model_hash", return_value="test hash"),
+                  patch("llmbench.__main__.model_hash", side_effect=lambda model, _: model["id"]),
                   patch("llmbench.__main__.Worker") as worker,
                   patch("llmbench.__main__.performance", return_value=result),
                   redirect_stdout(io.StringIO())):

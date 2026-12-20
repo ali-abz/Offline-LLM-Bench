@@ -12,11 +12,12 @@ import sys
 import subprocess
 import tempfile
 import threading
+import time
 import urllib.error
 
 from uuid import uuid4
 
-from . import compatibility, decision, hardware, persian
+from . import compatibility, decision, hardware, persian, planning, matched, retrieval as search
 from .image_decision import IMAGE_SCOPES
 from .inventory import scan
 from .runtime import Worker, WorkerError, WorkloadUnavailable
@@ -24,7 +25,7 @@ from .quality import FEW, PAIRED, ZERO, quality_shortlist, run_quality
 from .workloads import DOCUMENTS, LONG, QUERIES, SHORT
 
 SCHEMA = 1
-VERSION = "performance-v1"
+VERSION = "performance-v2"
 ERRORS = (OSError, ValueError, KeyError, TypeError, WorkerError)
 
 
@@ -35,8 +36,11 @@ def atomic_json(path, data):
 
 
 def with_settings(args):
+    planning.apply_preset(args)
     speed = not args.quality if args.speed is None else args.speed
-    return {"mode": args.mode, "context": args.context, "tokens": args.tokens, "batch": args.batch,
+    return {"top": getattr(args, "top", 1), "smoke": getattr(args, "smoke", False),
+            "challenge": not getattr(args, "basic_retrieval", False),
+            "mode": args.mode, "context": args.context, "tokens": args.tokens, "batch": args.batch,
             "threads": args.threads, "consecutive": args.consecutive if speed else 0,
             "independent": args.independent if speed else 0, "speed": speed,
             "reserve_bytes": int(args.reserve_gib * hardware.GIB), "timeout": args.timeout,
@@ -69,7 +73,12 @@ def performance(worker, task, workloads, on_start=None):
             on_start(workload=name, task=task, prompt=inputs[0][:440], inputs=len(inputs))
         try:
             if task == "generation":
+                if name.endswith("-long"):
+                    payload, records = planning.fit_long(worker, payload)
+                    inputs = [payload]
                 result = worker.complete(payload)
+                if name.endswith("-long"):
+                    result["prompt_records"] = records
                 preview = result.get("output", "")[:12000]
             elif task == "decision":
                 result = decision.decide(worker, payload)
@@ -83,41 +92,48 @@ def performance(worker, task, workloads, on_start=None):
             yield name, {"status": "completed", "inputs": inputs, **result}, preview
 
 
-def retrieval(worker, language=None):
-    localized = language == persian.LANGUAGE
-    documents, fixtures = (persian.DOCUMENTS, persian.QUERIES) if localized else (DOCUMENTS, QUERIES)
-    texts = [*documents, *(query for query, _ in fixtures)]
+def embed_batches(worker, texts):
     vectors = []
     for start in range(0, len(texts), 16):
         inputs = texts[start:start + 16]
-        batch = worker.embed(inputs, keep_vectors=True)["vectors"]
+        batch = planning.transient(worker, lambda: worker.embed(inputs, keep_vectors=True))["vectors"]
         if len(batch) != len(inputs) or any(len(v) != len((vectors or batch)[0]) for v in batch):
             raise WorkerError("embedding dimensions or count changed between batches")
-        vectors.extend(batch)
+        vectors.extend(search.unit(v) for v in batch)
+    return vectors
+
+
+def retrieval(worker, language=None):
+    localized = language == persian.LANGUAGE
+    documents, fixtures = (persian.DOCUMENTS, persian.QUERIES) if localized else (DOCUMENTS, QUERIES)
+    smoke = getattr(worker, "settings", {}).get("smoke", False)
+    if smoke:
+        prompt, expected = fixtures[0]
+        documents = [documents[expected], documents[(expected+1) % len(documents)]]
+        fixtures = [(prompt, 0)]
+    texts = [*documents, *(query for query, _ in fixtures)]
+    vectors = embed_batches(worker, texts)
     import math
-
-    def cosine(left, right):
-        norms = math.hypot(*left) * math.hypot(*right)
-        return sum(a * b for a, b in zip(left, right)) / norms if norms else 0
-
     ranks = []
     queries = []
     top_k = 5 if localized else 3
     for query, (prompt, expected) in zip(vectors[len(documents):], fixtures, strict=True):
-        scores = [cosine(query, vector) for vector in vectors[:len(documents)]]
-        order = sorted(range(len(documents)), key=scores.__getitem__, reverse=True)
+        scores = [sum(a*b for a,b in zip(query, vector, strict=True)) for vector in vectors[:len(documents)]]
+        if max(scores)-min(scores) < 1e-10:
+            raise WorkerError("All documents have identical embedding similarity")
+        order = sorted(range(len(documents)), key=lambda i: (-scores[i], i == expected))
         rank = order.index(expected) + 1
         ranks.append(rank)
         queries.append({"prompt": prompt, "expected": documents[expected], "rank": rank,
                         "top": [documents[index] for index in order[:top_k]],
                         **({"language": language, "top_scores": [scores[index] for index in order[:top_k]]} if localized else {})})
-    return {"suite": persian.RETRIEVAL if localized else "retrieval-v1",
+    return {"suite": "retrieval-fa-v3" if localized else "retrieval-v2", "scope": "smoke" if smoke else "full",
             **({"language": language, "recall_at_1": ranks.count(1) / len(ranks),
                 "recall_at_5": sum(r <= 5 for r in ranks) / len(ranks),
                 "ndcg_at_5": sum(1 / math.log2(r + 1) for r in ranks if r <= 5) / len(ranks)} if localized else {}),
             "ranks": ranks, "cases": len(ranks), "recall_at_3": sum(rank <= 3 for rank in ranks) / len(ranks),
             "mrr": sum(1 / rank for rank in ranks) / len(ranks), "document_count": len(documents),
-            "tie_break": "document fixture order", "documents": documents, "queries": queries}
+            "tie_break": "relevant document last among ties", "documents": documents, "queries": queries}
 
 
 @contextmanager
@@ -196,12 +212,23 @@ def bench(args):
     if not models:
         raise ValueError("no GGUF model entries matched")
     output = Path(args.out).resolve()
+    if getattr(args, "preflight_only", False):
+        print(json.dumps(planning.preflight(models, settings, version, output, model_hash, check_cancel), ensure_ascii=False))
+        return 0
     output.mkdir(parents=True, exist_ok=True)
     file = output / "run.json"
-    if file.exists():
+    resume = getattr(args, "resume", False)
+    if file.exists() and not resume:
         raise ValueError(f"{file} already exists; choose a fresh output directory")
     run = {"schema": SCHEMA, "run_id": uuid4().hex, "workload_version": VERSION, "started_utc": datetime.now(timezone.utc).isoformat(),
            "hardware": hardware.inventory(), "runtime": version, "runtime_path": str(Path(runtime).resolve()), "settings": settings, "models": []}
+    run.update(revision=planning.REVISION, selection=[m["id"] for m in models])
+    if resume:
+        saved = json.loads(file.read_text(encoding="utf-8"))
+        planning.validate_resume(saved, run, models, model_hash, check_cancel)
+        run = saved
+        run.pop("finished_utc", None)
+        run.setdefault("resumed_utc", []).append(datetime.now(timezone.utc).isoformat())
     atomic_json(file, run)
     groups = [["first_on_worker"] + ["resident"] * (settings["consecutive"] - 1)] if settings["consecutive"] else []
     groups += [["independent"] for _ in range(settings["independent"])]
@@ -228,15 +255,25 @@ def bench(args):
             if completing and fingerprint != found["sha256"]:
                 raise WorkerError("model file changed after Quick screening")
             found["sha256"] = fingerprint
+            duplicate = next((other for other in run["models"][:model_index-1]
+                              if other.get("sha256") == fingerprint and other["status"] in {"completed", "partial"}
+                              and other["metadata"].get("task") == model.get("task")
+                              and other["metadata"].get("vision_projector") == model.get("vision_projector")), None)
+            if duplicate:
+                found.update(status="skipped", reason="Identical model already measured: " + duplicate["metadata"]["id"])
+                return
             if settings["quality_scope"] in IMAGE_SCOPES:
                 projector = Path(model["paths"][0]).with_name(model["vision_projector"]["name"])
                 found["projector_sha256"] = model_hash({"paths": [projector]}, check_cancel)
-            worker_offset = len(found["workers"])
+            repetition_index = 0
+            finished = {(r["repeat"], r["workload"]) for r in found["runs"] if r.get("status") == "completed"}
             for group_index, group in enumerate(stage_groups, 1):
-                worker_index = worker_offset + group_index
+                worker_index = len(found["workers"]) + 1
                 check_cancel()
                 planned = found.get("requested_gpu_layers")
                 worker_settings = settings if planned is None else settings | {"gpu_layers": planned}
+                if stage == "quick" or settings["quality_scope"] == "quick":
+                    worker_settings = worker_settings | {"resume_screen": True}
                 live_gpu = hardware.refresh_cuda(gpu)
                 estimate, reason = hardware.admission(model, worker_settings, hardware.memory()["available"], live_gpu)
                 if reason:
@@ -244,7 +281,7 @@ def bench(args):
                 if settings["mode"] == "hybrid" and planned is None:
                     planned = hardware.hybrid_layer_plan(model, settings, estimate, live_gpu)
                     found["requested_gpu_layers"] = planned
-                    worker_settings = settings | {"gpu_layers": planned}
+                    worker_settings = worker_settings | {"gpu_layers": planned}
                 log = output / f"model-{model_index:03}-worker-{worker_index:02}.log"
                 emit("worker_loading", worker=group_index, workers=len(stage_groups), gpu_layers=planned)
                 worker = Worker(runtime, model, worker_settings, log, cancel_file=cancel_file,
@@ -271,7 +308,10 @@ def bench(args):
                                               ("embedding-fa-batch", list(persian.DOCUMENTS[:16]))]
                         for repetition in group:
                             worker.phase = "performance"
-                            repetition_index = len(found["runs"]) // len(workloads) + 1
+                            repetition_index += 1
+                            pending = [(n,p) for n,p in workloads if (repetition_index,n) not in finished]
+                            if not pending:
+                                continue
                             check_cancel()
                             emit("repeat_started", repeat=repetition_index,
                                  repeats=settings["consecutive"] + settings["independent"], phase=repetition)
@@ -279,9 +319,11 @@ def bench(args):
                                 emit("workload_started", repeat=repetition_index,
                                      repeats=settings["consecutive"] + settings["independent"], **fields)
 
-                            for name, metrics, preview in performance(worker, model["task"], workloads, workload_started):
+                            for name, metrics, preview in performance(worker, model["task"], pending, workload_started):
+                                found["runs"] = [r for r in found["runs"] if (r["repeat"],r["workload"]) != (repetition_index,name)]
                                 found["runs"].append({"workload": name, "phase": repetition, "repeat": repetition_index,
                                                       "worker": worker_index, **metrics})
+                                atomic_json(file, run)
                                 visible = {key: value for key, value in metrics.items() if key not in {"inputs", "output"}}
                                 emit("measurement", workload=name, preview=preview, repeat=repetition_index, **visible)
                             atomic_json(file, run)
@@ -294,6 +336,8 @@ def bench(args):
                                     if settings["include_persian"]:
                                         suites.append(("persian_quality", persian.LANGUAGE))
                                     for field, language in suites:
+                                        if "mrr" in found.get(field, {}):
+                                            continue
                                         try:
                                             if language:
                                                 emit("quality_started", task="embedding", language=language)
@@ -301,6 +345,14 @@ def bench(args):
                                             emit("retrieval_result", **found[field])
                                         except ERRORS as exc:
                                             found[field] = {"error": error_message(exc)}
+                                        atomic_json(file, run)
+                                        worker.check()
+                                    if settings["challenge"] and not settings["smoke"] and not found.get("challenge", {}).get("directions"):
+                                        emit("notice", message_text="Running retrieval challenge")
+                                        try:
+                                            found["challenge"] = search.challenge(worker, settings["include_persian"], embed_batches)
+                                        except ERRORS as exc:
+                                            found["challenge"] = {"error": error_message(exc)}
                                         worker.check()
                                 else:
                                     def checkpoint(quality, *, field="quality"):
@@ -339,23 +391,31 @@ def bench(args):
                                                 try:
                                                     found[target] = decision.run_quality(
                                                         worker, partial(checkpoint, field=target), start_case,
-                                                        scope=decision_scope, language=language)
+                                                        scope=decision_scope, language=language, previous=found.get(target))
                                                 except ERRORS as exc:
                                                     found.setdefault(target, {})["error"] = error_message(exc)
                                                 worker.check()
                                     else:
                                         found["quality"] = run_quality(
                                             worker, model, checkpoint, start_case,
-                                            **({"previous": found["quality"]} if completing else {}),
+                                            previous=found.get("quality") if found.get("quality", {}).get("cases") else None,
                                         )
                                         if settings["include_persian"]:
                                             try:
                                                 found["persian_quality"] = run_quality(
                                                     worker, model, partial(checkpoint, field="persian_quality"), start_case,
-                                                    previous=found.get("persian_quality") if completing else None,
+                                                    previous=found.get("persian_quality") if found.get("persian_quality", {}).get("cases") else None,
                                                     suite=persian.GENERATION)
                                             except ERRORS as exc:
                                                 found.setdefault("persian_quality", {})["error"] = error_message(exc)
+                                            if not settings["smoke"] and (not completing or found.get("matched_quality", {}).get("error") or not found.get("matched_quality", {}).get("cases")):
+                                                try:
+                                                    old = found.get("matched_quality", {})
+                                                    found["matched_quality"] = run_quality(
+                                                        worker, model, partial(checkpoint, field="matched_quality"), start_case,
+                                                        previous=old if old.get("cases") else None, suite=matched.VERSION)
+                                                except ERRORS as exc:
+                                                    found.setdefault("matched_quality", {})["error"] = error_message(exc)
                             except ERRORS as exc:
                                 found.setdefault("quality", {})["error"] = error_message(exc)
                         worker.check()
@@ -364,6 +424,9 @@ def bench(args):
                     if len(found["workers"]) < worker_index:
                         found["workers"].append({"log": log.name})
                     found["workers"][worker_index - 1]["telemetry"] = worker.samples
+                    retries = getattr(worker, "transport_retries", 0)
+                    if type(retries) is int:
+                        found["workers"][worker_index - 1]["transport_retries"] = retries
                     atomic_json(file, run)
             quality = found.get("quality", {})
             measured = any(row.get("status") == "completed" for row in found["runs"])
@@ -401,15 +464,29 @@ def bench(args):
             emit("model_finished", index=stage_index, status=found["status"], reason=found.get("reason"))
 
     emit("run_started", models=len(models))
+    started = time.monotonic()
+    processed = 0
     screening = settings["quality_scope"] == "shortlist"
     for model_index, model in enumerate(models, 1):
         found = {"metadata": {key: value for key, value in model.items() if key != "paths"},
                  "status": "pending", "runs": [], "workers": []}
-        run["models"].append(found)
+        if model_index <= len(run["models"]):
+            found = run["models"][model_index-1]
+            if (found["status"] == "completed"
+                    or (found["status"] == "skipped" and found.get("reason", "").startswith("Identical model"))
+                    or (screening and model["id"] in run.get("shortlist", {}).get("finalists", {}))):
+                continue
+            found.pop("reason", None)
+        else:
+            run["models"].append(found)
         benchmark_model(model, model_index, found, groups, model_index, stage="quick" if screening else None)
+        processed += 1
+        if model_index < len(models):
+            emit("eta", seconds=round((time.monotonic()-started)/processed*(len(models)-model_index)))
 
     if screening:
-        shortlist = quality_shortlist(run["models"], settings["quality_profile"])
+        shortlist = run.get("shortlist") or quality_shortlist(run["models"], settings["quality_profile"],
+                                                               settings["top"], settings["include_persian"])
         run["shortlist"] = shortlist
         atomic_json(file, run)
         finalists = shortlist["finalists"]
@@ -419,7 +496,9 @@ def bench(args):
         for model_index, (model, found) in enumerate(zip(models, run["models"], strict=True), 1):
             if model["id"] in finalists:
                 stage_index += 1
-                benchmark_model(model, model_index, found, [[]], stage_index, stage="full")
+                if finalists[model["id"]] != "completed":
+                    found.pop("reason", None)
+                    benchmark_model(model, model_index, found, [[]], stage_index, stage="full")
 
     run["finished_utc"] = datetime.now(timezone.utc).isoformat()
     atomic_json(file, run)
@@ -468,6 +547,11 @@ def main():
     run.add_argument("--cancel-file", help="stop cleanly if this file appears")
     run.add_argument("--runtime")
     run.add_argument("--out", required=True)
+    run.add_argument("--preset", choices=["custom", *planning.PRESETS], default="custom")
+    run.add_argument("--top", choices=(1,3,5), type=int, default=1, help="Shortlist per metric, including cutoff ties")
+    run.add_argument("--preflight-only", action="store_true", help="Check selection without loading any model")
+    run.add_argument("--resume", action="store_true", help="Continue the original run with identical settings")
+    run.add_argument("--basic-retrieval", action="store_true", help="Skip the matched retrieval challenge")
     for command in (listing, run):
         command.add_argument("--mode", choices=["cpu", "gpu", "hybrid"], default="cpu")
         command.add_argument("--context", type=positive, default=4096)

@@ -4,7 +4,7 @@ import json
 import os
 from pathlib import Path
 
-QUALITY_FIELDS = ("quality", "image_quality", "persian_quality", "persian_image_quality")
+QUALITY_FIELDS = ("quality", "image_quality", "persian_quality", "persian_image_quality", "matched_quality", "challenge")
 
 
 def run_identity(run):

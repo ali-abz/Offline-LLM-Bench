@@ -7,7 +7,7 @@ from statistics import median
 import time
 from urllib.error import HTTPError
 
-from . import image_decision, persian
+from . import image_decision, persian, planning
 from .runtime import WorkloadUnavailable, WorkerError
 
 VERSION = "decision-choice-v2"
@@ -140,9 +140,11 @@ def prompt_text(case):
 
 
 def request(worker, endpoint, payload):
-    try:
+    def fetch():
         with worker.inference(endpoint, payload) as response:
-            data = json.load(response)
+            return json.load(response)
+    try:
+        data = planning.transient(worker, fetch)
     except HTTPError as exc:
         if exc.code in {404, 405, 501}:
             raise DecisionUnavailable(f"the installed llama-server does not support {endpoint}") from exc
@@ -256,13 +258,15 @@ def image_cases(language):
         yield case
 
 
-def run_quality(worker, checkpoint, case_started=None, *, scope=None, language=None):
+def run_quality(worker, checkpoint, case_started=None, *, scope=None, language=None, previous=None):
     if scope is None:
         scope = worker.settings.get("quality_scope")
     localized = {"language": language} if language == persian.LANGUAGE else {}
     quick = scope in {"quick", "shortlist"}
     image = scope == "image"
     work = list(image_cases(language) if image else fixtures(quick, language=language))
+    if worker.settings.get("smoke"):
+        work = work[:1]
     profile = "image-decision" if image else "decision"
     suite = ((persian.IMAGE_DECISION if image else persian.DECISION) if localized
              else (image_decision.VERSION if image else VERSION))
@@ -270,7 +274,16 @@ def run_quality(worker, checkpoint, case_started=None, *, scope=None, language=N
                "scope": "image" if image else "quick" if quick else "full",
                "decision_backend": worker.model["decision_backend"], "passed": 0, "executed": 0,
                "total": len(work), "cases": []}
+    if worker.settings.get("smoke"):
+        summary["scope"] = "smoke"
+    reused = [c for c in (previous or {}).get("cases", []) if c.get("executed")]
+    if reused and previous.get("suite") != suite:
+        raise ValueError("Decision checkpoint suite mismatch")
+    summary.update(cases=reused, passed=sum(c["passed"] for c in reused), executed=len(reused))
+    recorded = {c["id"] for c in reused}
     for index, case in enumerate(work, 1):
+        if case["id"] in recorded:
+            continue
         prompt = prompt_text(case)
         if case_started is not None:
             case_started(index=index, category=case["category"], profile=profile, prompt=prompt, total=len(work), **localized)

@@ -105,6 +105,8 @@ def measures(q, task):
 
 def comparisons(run):
     """Keep rankings local to a run, suite, scope, grader and exact question set."""
+    if run.get("settings", {}).get("smoke"):
+        return []
     groups = defaultdict(lambda: defaultdict(list))
     for index, model in enumerate(run["models"]):
         task = model["metadata"].get("task")
