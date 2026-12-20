@@ -85,6 +85,9 @@ def model_config(arch, metadata, stem):
     decision_type = metadata.get(f"{arch}.decision.type")
     if isinstance(decision_type, str) and decision_type:
         return {"decision_backend": "systemone", "decision_type": decision_type}
+    if arch == "qwen35" and re.match(r"h2o-lightning-4b(?:-|$)", stem, re.I):
+        return {"decision_backend": "unsupported",
+                "decision_reason": "H2O Lightning lacks decision readout metadata. Use a decision-enabled GGUF."}
     match = re.match(r"jevk5-(2b|4b|9b)-v(\d+\.\d+(?:\.\d+)?)-", stem, re.I)
     if match:
         t = JEVK5_TEMPERATURES.get((match[1].lower(), match[2]))

@@ -11,7 +11,7 @@ VERSION = "generation-quality-v2"
 ZERO = "zero-shot"
 FEW = "few-shot-v2"
 PAIRED = "paired"
-GRADER_VERSION = "grading-v3"
+GRADER_VERSION = "grading-v4"
 GENERATION_SUITES = {LEGACY_VERSION, VERSION, persian.GENERATION}
 QUICK_CASES = (1, 8, 9, 13, 16, 17, 23, 25, 28, 32, 33, 34, 36, 38, 42, 46)
 
@@ -192,6 +192,8 @@ def score(category, expected, output, suite=VERSION):
     normalize = persian.normalize if suite == persian.GENERATION else None
     if category == "instructions":
         actual = normalize(output) if normalize else output
+        if normalize:
+            actual = "\n".join(line.rstrip() for line in actual.splitlines())
         tests = [bool(re.search(pattern, actual.strip())) for pattern in expected]
         return {"passed": all(tests), "reason": None if all(tests) else "instruction check failed",
                 "constraints_passed": sum(tests), "constraints": len(tests)}
@@ -220,7 +222,7 @@ def score(category, expected, output, suite=VERSION):
 
 def score_answer(category, expected, output, stop_reason, suite=VERSION):
     outcome = score(category, expected, output, suite)
-    if suite == persian.GENERATION and category.startswith("programming-") and outcome["passed"]:
+    if category.startswith("programming-") and outcome["passed"]:
         # A fenced answer is allowed, but prose outside a code block is not part of the requested answer.
         if codejudge.fenced_blocks(output) and not re.fullmatch(r"```(?:python|py)?[ \t]*\n.*?```", output.strip(), re.I | re.S):
             outcome.update(passed=False, reason="extra prose outside the code answer", code_content_passed=True)
@@ -382,7 +384,7 @@ def quality_shortlist(models, profile):
             results = {}
             for model in models:
                 quality = model.get("quality") or {}
-                if model.get("status") != "completed" or quality.get("scope") != "quick":
+                if model.get("status") not in {"completed", "partial"} or quality.get("scope") != "quick":
                     continue
                 answers = {case["id"]: case["passed"] for case in quality["cases"]
                            if case.get("profile") == variant and case.get("executed") and case["id"] in required}

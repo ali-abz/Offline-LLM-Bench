@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="11">
+<meta name="llmbench-report-layout" content="12">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -69,6 +69,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <section class="tiles" id="totals" aria-label="Run outcomes"></section>
 <div class="pair" id="throughput"><section class="panel" id="generation"></section><section class="panel" id="embedding"></section></div>
 <section class="panel" id="measurements"></section>
+<section class="panel" id="rescore" hidden></section>
 <section class="panel" id="quality"></section>
 <section class="panel" id="persian-quality" hidden></section>
 <section class="panel" id="decision-quality" hidden></section>
@@ -196,7 +197,7 @@ function referenceBlock(ref) {
   return row;
 }
 function caseResult(entry) {
-  const status=entry.executed===false?"Skipped":entry.passed?"Passed":"Failed";
+  const status=entry.executed===false?(entry.skip_kind==="request"?"Request error":"Skipped"):entry.passed?"Passed":"Failed";
   let reason=entry.reason;
   if(entry.category==="extraction"&&entry.review?.kind==="Correct JSON content"&&!entry.json) {
     reason="JSON fields and values are correct. The full response fails the bare-JSON format check.";
@@ -230,6 +231,10 @@ function timingSummary(entry) {
 const gib = value => value == null ? "—" : (value / 1073741824).toFixed(2) + " GiB";
 const fmt = value => Number.isFinite(value) ? Number(value).toLocaleString("en",{maximumFractionDigits:2}) : "—";
 const secs = value => Number.isFinite(value) ? fmt(value) + " s" : "—";
+function contentRate(cases) {
+  const checked=cases.filter(c=>c.executed && typeof c.content_passed==="boolean");
+  return rate(checked.filter(c=>c.content_passed).length,checked.length);
+}
 const rate = (a,b) => b ? a+"/"+b : "—";
 const mode = run => run.settings.mode.toUpperCase();
 const profileOf = run => run.settings.quality_profile??(run.settings.few_shot?"few-shot-v1":"zero-shot");
@@ -349,13 +354,13 @@ function qualities(rows, localized=false) {
           const subset=q.cases.filter(c=>c.profile===profile);
           const code=subset.filter(c=>c.code!=null);
           const comments=code.reduce((n,c)=>n+c.code.comments,0);
-          return [profileName(profile),rate(subset.filter(c=>c.passed).length,q.questions),
+          return [profileName(profile),rate(subset.filter(c=>c.passed).length,subset.filter(c=>c.executed).length),contentRate(subset),
             rate(subset.filter(c=>c.executed).length,q.questions),subset.filter(c=>c.stop_reason==="limit").length,
             comments,fmt(code.length?comments/code.length:undefined)];
         });
         group.append(element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · examples "+few+" · temperature "+q.decoding.temperature+
           " · seed "+q.decoding.seed+" · prompt cache "+(q.decoding.cache_prompt?"on":"off"),"muted small"),
-          table(["Prompt","Strict passes","Executed","Hit output cap","Comment lines","Mean comments per extractable answer"],attemptRows));
+          table(["Prompt","Strict / executed","Content / checked","Executed","Hit output cap","Comment lines","Mean comments per extractable answer"],attemptRows));
         if(localized) group.append(table(["Area","Zero-shot passes","Few-shot passes","Gained","Regressed"],
           [...new Set(q.cases.map(c=>c.category))].map(category=>{
             const before=q.cases.filter(c=>c.category===category&&c.profile===zero);
@@ -364,7 +369,7 @@ function qualities(rows, localized=false) {
               const result=after.find(a=>a.id===c.id);
               return c.executed&&result?.executed?[[c,result]]:[];
             });
-            return [category,rate(before.filter(c=>c.passed).length,before.length),rate(after.filter(c=>c.passed).length,after.length),
+            return [category,rate(before.filter(c=>c.passed).length,before.filter(c=>c.executed).length),rate(after.filter(c=>c.passed).length,after.filter(c=>c.executed).length),
               paired.filter(([a,b])=>!a.passed&&b.passed).length,paired.filter(([a,b])=>a.passed&&!b.passed).length];
           })));
         if(q.error) group.append(element("p",q.error,"muted small"));
@@ -379,15 +384,15 @@ function qualities(rows, localized=false) {
       const program=q.cases.filter(c=>c.category.startsWith("programming-"));
       const general=q.cases.filter(c=>!c.category.startsWith("programming-"));
       const programming=q.programming_questions??16;
-      group.append(element("summary",label+"strict pass "+rate(q.passed,q.total)+" · general "+rate(general.filter(c=>c.passed).length,q.total-programming)+" · programming "+rate(program.filter(c=>c.passed).length,programming)),
+      group.append(element("summary",label+"strict pass "+rate(q.passed,q.executed)+" · general "+rate(general.filter(c=>c.passed).length,general.filter(c=>c.executed).length)+" · programming "+rate(program.filter(c=>c.passed).length,program.filter(c=>c.executed).length)),
         element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · executed "+rate(q.executed,q.total)+" · comment lines "+codeTotal+
           " total, "+fmt(code.length?codeTotal/code.length:undefined)+" average ("+code.length+" extractable answers)","muted small"),
-        table(["Area","Strict pass","Checked details"],Object.entries(categories).map(([category,cases])=>{
+        table(["Area","Strict / executed","Content / checked","Checked details"],Object.entries(categories).map(([category,cases])=>{
           let detail="";
           if(category==="instructions") detail="Constraints: "+rate(cases.reduce((n,c)=>n+(c.constraints_passed??0),0),cases.reduce((n,c)=>n+(c.constraints??0),0));
           if(category==="extraction") detail="JSON: "+rate(cases.filter(c=>c.json).length,cases.length)+" · schema: "+rate(cases.filter(c=>c.schema).length,cases.length)+" · fields: "+rate(cases.reduce((n,c)=>n+(c.fields_passed??0),0),cases.reduce((n,c)=>n+(c.fields??0),0));
           if(category==="grounded") detail="Correct abstention: "+rate(cases.filter(c=>c.answerable===false&&c.abstained).length,cases.filter(c=>c.answerable===false).length)+" · false abstention: "+rate(cases.filter(c=>c.answerable&&c.abstained).length,cases.filter(c=>c.answerable).length);
-          return [category,rate(cases.filter(c=>c.passed).length,cases.length),detail];
+          return [category,rate(cases.filter(c=>c.passed).length,cases.filter(c=>c.executed).length),contentRate(cases),detail];
         })),
         table(["Case","Test ID","Area","Result","Checks passed","Comment lines","Nonblank lines","Answer"],q.cases.map(c=>{
           const answer=element("details");
@@ -444,7 +449,7 @@ function decisionPanel(rows, image=false, localized=false) {
     ["Model","Computer / placement",image?"Vision projector":"Suite","Correct / planned","Answered","Probability coverage","Brier score","Log loss","Median latency","95th-percentile latency"],
     scored.map(({run,m,quality:q})=>{
       return [m.metadata.id,run.hardware.host+" · "+mode(run)+" · "+run.settings.context+" ctx",
-        image?m.metadata.vision_projector?.name:scopeName(q.scope)+" · "+q.decision_backend,rate(q.passed,q.total),rate(q.executed,q.total),
+        image?m.metadata.vision_projector?.name:scopeName(q.scope)+" · "+q.decision_backend,rate(q.passed,q.executed),rate(q.executed,q.total),
         rate(q.cases.filter(c=>c.probabilities).length,q.total),fmt(mean(q.cases.map(c=>c.brier))),
         fmt(mean(q.cases.map(c=>c.log_loss))),secs(q.p50_s),secs(q.p95_s)];
     })
@@ -591,7 +596,7 @@ function strictScore(q, profile, programming=false) {
 }
 function comparisonGroups(rows) {
   const groups=new Map();
-  for(const {run,m} of rows.filter(row=>row.m.status==="completed")) {
+  for(const {run,m} of rows.filter(row=>["completed","partial"].includes(row.m.status))) {
     const s=run.settings;
     const task=m.metadata.task??"unknown";
     const q=m.quality?.suite??"quality not measured";
@@ -1046,6 +1051,41 @@ function runSettings(settings, generation) {
   block.appendChild(list);
   return block;
 }
+function rescoreChanges(rows) {
+  const panel=byId("rescore");
+  panel.replaceChildren();
+  panel.hidden=true;
+  for(const run of runs) {
+    const models=rows.filter(r=>r.run===run).map(r=>r.m);
+    const names=new Set(models.map(m=>m.metadata.id));
+    const groups=(run.rescore?.rankings??[]).filter(g=>g.rows.some(r=>names.has(r.model)));
+    if(!groups.length) continue;
+    panel.hidden=false;
+    panel.append(element("h2","Score changes · "+run.hardware.host),
+      element("p","Both grades use the same executed answers. Ranks include only complete sets for the selected area. Ties share rank. Content checks cover JSON, short answers and programming. Instruction tasks have no separate content score.","muted"));
+    for(const g of groups) {
+      const shown=g.rows.filter(r=>names.has(r.model));
+      const block=element("details");
+      block.open=g.area==="All";
+      const sum=k=>shown.reduce((a,r)=>a+r[k],0);
+      block.append(element("summary",g.language+" · "+g.scope+" · "+g.area+" · "+rate(sum("before"),sum("executed"))+" → "+rate(sum("after"),sum("executed"))),
+        table(["Model","Old rank","New rank","Before","After","Gained","Lost","Content / checked","Executed"],
+          shown.map(r=>[r.model,r.before_rank??"—",r.after_rank??"—",rate(r.before,r.executed),rate(r.after,r.executed),
+            r.gained,r.lost,rate(r.content,r.checked),rate(r.executed,r.scheduled)])));
+      panel.append(block);
+    }
+    const changed=[];
+    for(const m of models) for(const key of ["quality","persian_quality"]) {
+      const cases=m[key]?.cases;
+      if(!Array.isArray(cases)) continue;
+      for(const c of cases) if(c.original_grade && c.original_grade.passed!==c.passed)
+        changed.push([testLink(c.test_ref),m.metadata.id,key==="quality"?"English":"Persian",c.category,c.profile,originalResult(c),caseResult(c)]);
+    }
+    const details=element("details");
+    details.append(element("summary","Changed answers · "+changed.length),table(["Test","Model","Language","Area","Prompt","Before","After"],changed));
+    panel.append(details);
+  }
+}
 function render() {
   chartPainters=[];
   const rows=selected();
@@ -1063,13 +1103,13 @@ function render() {
       element("div",(hasGeneration(run)?run.settings.tokens+" generation tokens · "+
         (run.settings.code_tokens??run.settings.tokens)+" programming tokens · ":"")+runProfile(run),"muted small"),
       element("div",run.settings.speed===false?"Speed tests off":"Speed tests on","muted small"),
-      element("div",run.runtime,"muted small"),runSettings(run.settings,hasGeneration(run)));
+      element("div",[run.runtime_path,run.runtime].filter(Boolean).join(" · "),"muted small"),runSettings(run.settings,hasGeneration(run)));
     if(run.rescore) station.append(element("p","Rescored from saved answers · "+run.rescore.grader+" · "+
       run.rescore.answers+" answers reviewed · "+run.rescore.fail_to_pass+" fail → pass · "+
       run.rescore.pass_to_fail+" pass → fail","small recommendation"));
     return station;
   }));
-  replace("totals",...["completed","skipped","failed","aborted"].map(status=>{
+  replace("totals",...["completed","partial","skipped","unsupported","failed","aborted"].map(status=>{
     const tile=element("div",undefined,"tile");
     tile.append(element("strong",rows.filter(row=>row.m.status===status).length),element("span",status[0].toUpperCase()+status.slice(1),"muted"));
     return tile;
@@ -1078,6 +1118,7 @@ function render() {
   replace("embedding",graphs(rows,"embedding"));
   replace("measurements",element("h2","Speed measurements"),speed?table(perfHeaders,perfRows(rows,true)):
     element("p",rows.length?"Speed tests were off for these runs. Quality timing is available with individual answers.":"No runs match these filters.","muted"));
+  rescoreChanges(rows);
   replace("quality",qualities(rows));
   const decisions=rows.filter(({m})=>m.metadata.task==="decision");
   const images=decisions.filter(({run})=>["image","both"].includes(run.settings.quality_scope))

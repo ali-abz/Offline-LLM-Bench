@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from .compatibility import affected_build, incompatibility, version
 from .image_decision import IMAGE_SCOPES
 
 MIB = 1024 ** 2
@@ -91,10 +92,14 @@ def find_runtime(override=None):
     if override:
         return shutil.which(override)
     system = shutil.which("llama-server")
-    if system:
-        return system
     embedded = Path("/usr/local/lib/ollama/llama-server")
-    return str(embedded) if embedded.is_file() and os.access(embedded, os.X_OK) else None
+    if not embedded.is_file() or not os.access(embedded, os.X_OK):
+        return system
+    if not system or Path(system).resolve() == embedded.resolve():
+        return str(embedded)
+    if affected_build(version(system)) and "commit aa16847d7" in version(str(embedded)):
+        return str(embedded)
+    return system
 
 
 
@@ -174,8 +179,9 @@ def hybrid_layer_plan(model, settings, estimate, gpu):
 def admission(model, settings, available, gpu=None):
     if model.get("error"):
         return None, model["error"]
-    if model.get("decision_reason"):
-        return None, model["decision_reason"]
+    issue = incompatibility(model, settings.get("runtime_version"))
+    if issue:
+        return None, issue
     if settings.get("quality_scope") in IMAGE_SCOPES and not model.get("vision_projector"):
         return None, "image decisions require d1-2B and its Q8_0 or BF16 vision projector in the same folder"
     context = settings["context"]

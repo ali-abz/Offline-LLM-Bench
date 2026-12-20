@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .compatibility import load_error
 from .hardware import gpu_layers, memory, refresh_cuda, runtime_environment
 from .image_decision import IMAGE_SCOPES
 
@@ -233,6 +234,9 @@ class Worker:
         if self.abort:
             raise WorkerError(self.abort)
         if self.process.poll() is not None:
+            detail = load_error(self.log)
+            if detail:
+                raise WorkerError(f"Model load failed: {detail}. Check runtime compatibility and GGUF files. See {self.log.name}")
             raise WorkerError(f"worker exited with status {self.process.returncode}; see {self.log.name}")
 
     def close(self):

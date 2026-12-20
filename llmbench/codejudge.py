@@ -53,7 +53,8 @@ def answer_code(output):
     blocks = fenced_blocks(output)
     if len(blocks) > 1:
         raise Unsupported("multiple code blocks")
-    return (blocks[0] if blocks else output).strip()
+    inline = re.fullmatch(r"`([^`\n]+)`", output.strip())
+    return (blocks[0] if blocks else inline[1] if inline else output).strip()
 
 
 def comments(code):

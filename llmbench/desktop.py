@@ -751,7 +751,7 @@ class Desktop(QMainWindow):
         stack.addWidget(self.hardware_table)
         layout.addWidget(hardware_card, 1)
         runtime_card, runtime_layout = card("llama.cpp executable", "Leave this blank to use the detected runtime.")
-        self.runtime_path = QLineEdit()
+        self.runtime_path = QLineEdit(self.preferences.value("runtime_path", "", type=str))
         self.runtime_path.setPlaceholderText("Auto-detect llama-server")
         self.runtime_path.textChanged.connect(self.runtime_changed)
         self.runtime_path.editingFinished.connect(self.refresh_runtime)
@@ -935,11 +935,15 @@ class Desktop(QMainWindow):
         self.update_controls()
 
     def resolve_runtime(self):
-        return hardware.find_runtime(self.runtime_path.text().strip() or None)
+        override = self.runtime_path.text().strip()
+        if not override:
+            return self.host.get("runtime_path") if not self.host.get("runtime_override") else None
+        return hardware.find_runtime(override)
 
     def fetch_hardware(self):
         self.refresh_host.setEnabled(False)
         override = self.runtime_path.text().strip()
+        self.detecting_override = override
         self.hardware_job = Command(self, ["hardware", *(("--runtime", override) if override else ())])
         self.hardware_job.done.connect(self.hardware_done)
         self.hardware_job.start()
@@ -956,6 +960,9 @@ class Desktop(QMainWindow):
             self.host_state.setText("Invalid hardware response.")
             return
         info = self.host
+        info["runtime_override"] = getattr(self, "detecting_override", "")
+        if info.get("runtime_version") and info.get("runtime_path") == self.resolve_runtime():
+            self.preferences.setValue("runtime_path", self.runtime_path.text().strip())
         ram = info.get("memory", {})
         devices = info.get("gpus", [])
         display = info.get("display_devices", [])
@@ -976,6 +983,7 @@ class Desktop(QMainWindow):
                 ("Reported max CPU clock (MHz)", info.get("cpu_max_mhz")),
                 ("Installed RAM", gib(ram.get("total"))), ("Available RAM at detection", gib(ram.get("available"))),
                 ("Swap", gib(ram.get("swap_total"))), ("llama.cpp detected path", info.get("runtime_path")),
+                ("Runtime build", info.get("runtime_version") or "Unknown"),
                 ("GPU placement", info["cuda"]["device"] if info.get("cuda") else "No CUDA device verified")]
         rows.extend(("Display device", item) for item in display)
         rows.extend((f"GPU {gpu['index']}", f"{gpu['name']} · {gib(gpu['total'])} VRAM · "
@@ -1016,7 +1024,9 @@ class Desktop(QMainWindow):
         self.scanning = True
         self.footer.setText(f"Scanning {directory}…")
         self.update_controls()
-        self.scan_job = Command(self, ["scan", str(directory), "--json", *self.settings_args()])
+        override = self.runtime_path.text().strip()
+        self.scan_job = Command(self, ["scan", str(directory), "--json", *self.settings_args(),
+                                       *(("--runtime", override) if override else ())])
         self.scan_job.done.connect(lambda status, data, error: self.scan_done(directory, status, data, error))
         self.scan_job.start()
 
@@ -1072,6 +1082,7 @@ class Desktop(QMainWindow):
                              planned_gpu_layers=None)
         else:
             current = self.settings()
+            current["runtime_version"] = self.host.get("runtime_version")
             gpu = self.host.get("cuda")
             for model in self.models:
                 estimate, reason = hardware.admission(model, current, available, gpu)
@@ -1165,7 +1176,9 @@ class Desktop(QMainWindow):
             if ready and model.get("planned_gpu_layers") is not None:
                 eligibility = f"{model['planned_gpu_layers']} GPU layers"
             if not ready:
-                if "VRAM" in reason:
+                if reason.startswith("Incompatible runtime"):
+                    eligibility = "Runtime mismatch"
+                elif "VRAM" in reason:
                     eligibility = "VRAM limit"
                 elif "RAM reserve" in reason:
                     eligibility = "RAM limit"
@@ -1627,7 +1640,9 @@ class Desktop(QMainWindow):
             self.update_preview(self.current_action, self.current_input, "")
         elif event == "quality_progress":
             result = "Passed" if data["case_passed"] else "Failed" if data["executed"] else "Skipped"
-            detail = f"{data['passed']} passed of {data['cases']} checked"
+            if data.get("skip_kind") == "request":
+                result = "Request error"
+            detail = f"{data['passed']} passed of {data.get('scored', data['cases'])} scored"
             if data.get("reason"):
                 detail += f" · {data['reason']}"
             output = data.get("preview") or ""
@@ -1688,7 +1703,7 @@ class Desktop(QMainWindow):
             except OSError:
                 pass
             self.cancel_file = None
-        title = {0: "Run complete", 130: "Run stopped", 1: "Run finished with failures"}.get(status, "Run could not start")
+        title = {0: "Run complete", 130: "Run stopped", 1: "Run finished with incomplete or failed workloads"}.get(status, "Run could not start")
         self.set_step(title)
         if error:
             self.activity.appendPlainText(error)
@@ -1824,7 +1839,7 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def is_current_report(report):
-        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="11"')
+        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="12"')
 
     @staticmethod
     def report_has_marker(report, marker):

@@ -76,7 +76,10 @@ class CodingGraderTests(unittest.TestCase):
         code = "[x**2 for x in xs if x % 2 == 0]"
         judge = lambda text: score_answer("programming-writing", case, text, "limit")
         fence = f"```python\n{code}\n```"
-        result = judge(fence + "\nExplanation: This")
+        extra = judge(fence + "\nExplanation: This")
+        self.assertFalse(extra["passed"])
+        self.assertTrue(extra["code_content_passed"])
+        result = judge(fence)
         self.assertTrue(result["passed"])
         self.assertTrue(result["complete_code_at_limit"])
         self.assertFalse(judge(fence[:-3])["passed"])

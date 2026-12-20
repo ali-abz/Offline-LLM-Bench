@@ -112,7 +112,13 @@ python3 -m llmbench rescore runs/pc-a --out runs/pc-a/rescored-run.json
 python3 -m llmbench report runs/pc-a/rescored-run.json --out runs/pc-a/rescored-report.html
 ```
 
-Rescoring preserves the original run and test IDs. The new report shows original grades for changed cases. To look up the revised grade from the CLI, pass the rescored JSON path after the test ID. The programming grader supports bounded integer exponentiation and can credit a single complete passing code block when its trailing explanation hits the output cap.
+Rescoring preserves the original run and test IDs. The new report shows original grades for changed cases. To look up the revised grade from the CLI, pass the rescored JSON path after the test ID. Grading v4 applies the same code policy in both languages. Bare code, a single inline snippet or a single fenced block is accepted. Additional prose fails strict grading even when the code passes functional checks. Persian text checks account for common meeting-word suffixes and line-end whitespace. JSON syntax and Python literals stay strict.
+
+The score-change tables compare original and revised grades on the same executed answers. They show tied ranks, changes by language, JSON, programming and prompting profile, and links to changed answers. An incomplete area has no rank. Content checks are deterministic diagnostics for extraction, short answers and programming. They cannot establish general semantic correctness. A partial run can still provide complete quality measurements when speed tests were skipped.
+
+### Runtime compatibility
+
+Hardware shows the detected executable and build. An explicit selection is remembered and takes priority over auto-detection. On Linux, if the PATH server is the affected build `0f3a71be1` and the installed Ollama server is `aa16847d7`, auto-detection prefers the latter. The CLI accepts `--runtime` for hardware, scan and run. The affected build is blocked for known incompatible decision families. Other versions remain unverified until tested. Missing decision metadata cannot be repaired by changing the server. Worker loading errors include the underlying log detail when available.
 
 Desktop installers that bundle Python are pending. CPU, GPU-only and hybrid runs have been tested on Linux. Windows and GPU backends other than NVIDIA CUDA remain unverified.
 

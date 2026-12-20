@@ -16,7 +16,7 @@ import urllib.error
 
 from uuid import uuid4
 
-from . import decision, hardware, persian
+from . import compatibility, decision, hardware, persian
 from .image_decision import IMAGE_SCOPES
 from .inventory import scan
 from .runtime import Worker, WorkerError, WorkloadUnavailable
@@ -163,7 +163,7 @@ def bench(args):
     runtime = hardware.find_runtime(args.runtime)
     if not runtime:
         raise ValueError("llama-server not found; supply --runtime /path/to/llama-server")
-    version = subprocess.check_output([runtime, "--version"], stderr=subprocess.STDOUT, text=True, timeout=5).strip()
+    version = compatibility.version(runtime)
     if not version:
         raise ValueError("could not identify llama-server build")
     gpu = hardware.cuda_device(runtime) if args.mode != "cpu" else None
@@ -187,7 +187,7 @@ def bench(args):
     if file.exists():
         raise ValueError(f"{file} already exists; choose a fresh output directory")
     run = {"schema": SCHEMA, "run_id": uuid4().hex, "workload_version": VERSION, "started_utc": datetime.now(timezone.utc).isoformat(),
-           "hardware": hardware.inventory(), "runtime": version, "settings": settings, "models": []}
+           "hardware": hardware.inventory(), "runtime": version, "runtime_path": str(Path(runtime).resolve()), "settings": settings, "models": []}
     atomic_json(file, run)
     groups = [["first_on_worker"] + ["resident"] * (settings["consecutive"] - 1)] if settings["consecutive"] else []
     groups += [["independent"] for _ in range(settings["independent"])]
@@ -200,13 +200,14 @@ def bench(args):
         worker = None
         try:
             check_cancel()
-            estimate, reason = hardware.admission(model, settings, hardware.memory()["available"], hardware.refresh_cuda(gpu))
+            estimate, reason = hardware.admission(model, settings | {"runtime_version": version}, hardware.memory()["available"], hardware.refresh_cuda(gpu))
             found["estimate_bytes"] = estimate
             if not reason and not settings["speed"] and model["task"] == "generation" and not model.get("chat_template"):
                 reason = "quality requires a native chat template"
             if reason:
-                found.update(status="skipped", reason=reason)
-                emit("notice", f"  skipped: {reason}", message_text=reason)
+                unsupported = compatibility.incompatibility(model, version)
+                found.update(status="unsupported" if unsupported else "skipped", reason=reason)
+                emit("notice", f"  {found['status']}: {reason}", message_text=reason)
                 return
             emit("model_fingerprinting", estimate_bytes=estimate, size_bytes=model["size_bytes"])
             fingerprint = model_hash(model, check_cancel)
@@ -303,6 +304,7 @@ def bench(args):
                                              profile=last["profile"],
                                              **({"language": last["language"]} if "language" in last else {}),
                                              case_passed=last["passed"], executed=last["executed"],
+                                             scored=quality["executed"], skip_kind=last.get("skip_kind"),
                                              reason=last.get("reason"), preview=preview[:12000],
                                              reference=last["reference"])
 
@@ -356,6 +358,7 @@ def bench(args):
             if (measured or quality.get("executed", 0) or "mrr" in quality
                     or any(suite.get("executed", 0) or "mrr" in suite for suite in localized)):
                 found["status"] = "completed"
+                compatibility.completion(found)
             else:
                 found.update(status="skipped", reason=quality.get("error") or
                              "no selected workload completed with the requested settings")
@@ -505,7 +508,9 @@ def main():
             settings = vars(args) | {"reserve_bytes": int(args.reserve_gib * hardware.GIB),
                                      "gpu_reserve_bytes": args.gpu_reserve_mib * hardware.MIB}
             available = hardware.memory()["available"]
-            gpu = hardware.cuda_device(hardware.find_runtime(args.runtime)) if args.mode != "cpu" else None
+            binary = hardware.find_runtime(args.runtime)
+            settings["runtime_version"] = compatibility.version(binary)
+            gpu = hardware.cuda_device(binary) if args.mode != "cpu" else None
             for model in models:
                 estimate, reason = hardware.admission(model, settings, available, gpu)
                 model.update(estimate_bytes=estimate, eligibility=reason or "eligible")
@@ -522,7 +527,7 @@ def main():
                           f"{str(model.get('context','-')):>8}  {model['id']}  |  {model['eligibility']}{placement}")
         elif args.action == "hardware":
             binary = hardware.find_runtime(args.runtime)
-            print(json.dumps(hardware.inventory() | {"runtime_path": binary, "cuda": hardware.cuda_device(binary)}, indent=2))
+            print(json.dumps(hardware.inventory() | {"runtime_path": binary, "runtime_version": compatibility.version(binary), "cuda": hardware.cuda_device(binary)}, indent=2))
         elif args.action == "run":
             with worker_lock():
                 return bench(args)
