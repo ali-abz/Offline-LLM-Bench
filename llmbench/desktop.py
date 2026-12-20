@@ -1878,7 +1878,7 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def is_current_report(report):
-        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="13"')
+        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="14"')
 
     @staticmethod
     def report_has_marker(report, marker):

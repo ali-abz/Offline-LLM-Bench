@@ -57,6 +57,14 @@ Choose **Quick → Full** or pass `--quick-then-full` to screen first and advanc
 
 **Few-shot changes** charts strict pass rates, gains and regressions by category, pair coverage, and median changes in prompt tokens and latency. It shows the two transcripts and test IDs together and distinguishes correct JSON content from bare JSON format. A prompt that exceeds the context window is shown as unscored. Output-cap stops stay visible and count as strict failures. **Model comparisons** includes line charts across timed repeats.
 
+## Language comparison and ranking stability
+
+Open **Language & ranks** in a newly generated offline report. Choose a run, prompt profile and measure, then sort by English, Persian or the largest absolute gap. Show all models to see incomplete results. The plots cover strict generation accuracy by category, retrieval Recall@1 and Recall@3, and text or image decision accuracy. A one-language run still shows that language. The gap is Persian minus English in percentage points. Different question sets, corpus sizes and difficulty can affect it.
+
+Each dot shows the fraction correct on executed questions with a 95% Wilson score interval. The fixed questions are a limited sample. Treat intervals as a guide to sample size and uncertainty. Only complete results compete for a given measure within a run, suite, scope, profile, grader and question set. A dash means no comparable ranking is available. The first attempt determines the score.
+
+The report generator draws 2,000 deterministic bootstrap samples with replacement, selecting the same questions for every competitor within each comparison. Ties share rank. The table shows the central 95% of sampled ranks and how often a model wins outright or shares first place. These percentages describe sensitivity to the question mix. They cannot establish repeatability across inference runs. Regenerating a report reads saved answers only.
+
 ## Persian prompts
 
 Enable **Include Persian** in **Models → Run settings** or pass `--persian` to the CLI. This adds offline Persian prompts to the selected quality and speed tests. The report shows separate Persian scores, saved prompts and answers, and copyable test IDs.

@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .stability import RESAMPLES, comparisons
 from .pairing import paired_comparisons
 from .references import attach, load_run, run_identity, source_label
 
@@ -25,6 +26,8 @@ def generate(inputs, output):
     paired = json.dumps(paired_comparisons(runs), ensure_ascii=True).replace("<", "\\u003c")
     template = files("llmbench").joinpath("report_template.html").read_text(encoding="utf-8")
     target.parent.mkdir(parents=True, exist_ok=True)
-    values = {"PAIR_DATA": paired, "BENCHMARK_DATA": data}
-    rendered = re.sub(r"/\*(PAIR_DATA|BENCHMARK_DATA)\*/", lambda marker: values[marker[1]], template)
+    analyses = json.dumps([comparisons(run) for run in runs], ensure_ascii=True).replace("<", "\\u003c")
+    values = {"PAIR_DATA": paired, "BENCHMARK_DATA": data,
+              "STABILITY_DATA": analyses, "RESAMPLES": str(RESAMPLES)}
+    rendered = re.sub(r"/\*(PAIR_DATA|BENCHMARK_DATA|STABILITY_DATA|RESAMPLES)\*/", lambda marker: values[marker[1]], template)
     target.write_text(rendered, encoding="utf-8")

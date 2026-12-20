@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="13">
+<meta name="llmbench-report-layout" content="14">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -49,13 +49,25 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 .change-bar{display:flex;align-items:center;gap:6px;min-width:76px}.change-bar .track{width:53px}.change-bar .fill{display:block}.loss .fill{background:var(--orange)}
 .expected{border-inline-start:3px solid var(--teal);border-radius:4px}
 @media print{body{background:white}#theme,.actions,.filters,.evidence-controls,.report-links{display:none}.panel{break-inside:avoid}header,.fill{print-color-adjust:exact}main{padding:10px}}
+.report-links{flex-wrap:wrap}
+#stability .chart-controls label{min-width:0}
+#stability td{vertical-align:middle;font-variant-numeric:tabular-nums}
+.stability-name{min-width:140px;max-width:275px;overflow-wrap:anywhere;font-weight:600}
+.interval-row,.rank-line{height:44px;display:flex;align-items:center;color:var(--tone);white-space:nowrap}
+.interval-row{gap:14px;font-size:12px}.interval-row>b{width:18px}.interval-row>span{min-width:114px}
+.interval-axis{height:14px;min-width:150px;flex:1;position:relative;background:linear-gradient(to right,var(--line) 1px,transparent 1px) 0 0/25% 100%;border-right:1px solid var(--line)}
+.interval-axis:before{content:"";position:absolute;inset:50% 0 auto;border-top:1px solid var(--line)}
+.interval-band,.interval-dot{position:absolute;background:var(--tone);border-radius:8px;print-color-adjust:exact}
+.interval-band{height:4px;top:5px;opacity:.65}.interval-dot{width:11px;height:11px;top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 2px var(--surface)}
+.en{--tone:var(--teal)}.fa{--tone:var(--violet)}
+@media print{#stability{break-inside:auto}#stability tr{break-inside:avoid}#stability .table{overflow:visible}#stability td{padding:3px;font-size:10px}.interval-axis{min-width:72px}.stability-name{min-width:75px}}
 </style>
 </head>
 <body>
 <header><span class="mark" aria-hidden="true">∿</span> Offline LLM Benchmark<button id="theme" type="button">Light theme</button></header>
 <main>
 <div class="hero"><h1>Offline Benchmark Report</h1><p class="muted">Quality, speed, and resource use from local GGUF runs.</p>
-<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
+<nav class="report-links" aria-label="Report sections"><a href="#metric-guide">Metric guide</a><a id="decision-link" href="#decision-quality" hidden>Decision quality</a><a id="image-decision-link" href="#image-decisions" hidden>Image decisions</a><a id="persian-link" href="#persian-quality" hidden>Persian quality</a><a id="shortlist-link" href="#shortlist" hidden>Quick shortlist</a><a id="stability-link" href="#stability" hidden>Language &amp; ranks</a><a href="#comparison">Model comparisons</a><a id="few-shot-link" href="#prompt-comparison" hidden>Few-shot changes</a><a href="#evidence">Prompts and outputs</a></nav></div>
 <div class="filters">
 <label>Computer<select id="host"></select></label>
 <label>Placement<select id="mode"></select></label>
@@ -77,6 +89,7 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <section class="panel" id="shortlist" hidden></section>
 <section class="panel" id="outcomes"></section>
 <section class="panel" id="resources"></section>
+<section class="panel" id="stability" hidden></section>
 <section class="panel" id="comparison"></section>
 <section class="panel" id="prompt-comparison" hidden></section>
 <section class="panel" id="evidence"></section>
@@ -84,6 +97,8 @@ canvas{width:100%;height:auto}.small{font-size:12px}.mono{font-family:ui-monospa
 <script>
 "use strict";
 const runs = /*BENCHMARK_DATA*/;
+const analyses = /*STABILITY_DATA*/;
+const resampleCount = /*RESAMPLES*/;
 const promptPairs = /*PAIR_DATA*/;
 const byId = id => document.getElementById(id);
 function element(tag, value, className) {
@@ -141,6 +156,10 @@ const metricHints = {
   "Strict generation quality": "The share of quality questions that pass all configured checks, including the requested format where the suite verifies it. For example, 13 of 48 passes is about 27%. Correct JSON inside Markdown still fails a bare-JSON task.",
   "Strict programming quality": "The share of programming questions that meet the requested format and pass every test case. Comment counts do not affect the score.",
   "Embedding mean reciprocal rank": "MRR rewards finding the correct document near the top. Rank 1 scores 1, rank 2 scores 0.5, and the report averages those values.",
+  "Rank range": "The middle 95% of ranks from resampling questions. A wide range means the ordering depends on which questions are selected.",
+  "First alone": "Share of simulated question sets in which this model alone had the highest score.",
+  "First incl. ties": "Share of simulated question sets in which this model led or tied for the lead.",
+  "FA − EN": "Persian score minus English score in percentage points. The question sets may differ.",
   "Recall@3": "The share of retrieval queries for which the correct document appears in the first three results."
 };
 function hinted(tag, name, key=name) {
@@ -1107,6 +1126,126 @@ function rescoreChanges(rows) {
     panel.append(details);
   }
 }
+function stabilityPanel() {
+  const panel=byId("stability");
+  panel.replaceChildren();
+  const task=byId("task").value;
+  const sets=[];
+  runs.forEach((run,i)=>{
+    if(!matched(run)) return;
+    for(const group of analyses[i]) {
+      if(task!=="All"&&task!==group.task) continue;
+      const title=({generation:"Instruct",embedding:"Embedding",decision:"Decision"})[group.task];
+      const label=[title,scopeName(group.scope),group.profile?profileName(group.profile):"",run.hardware.host,
+        mode(run),run.settings.context+" ctx",run.started_utc].filter(Boolean).join(" · ");
+      let set=sets.find(s=>s.run===run&&s.label===label&&s.profile===group.profile);
+      if(!set) {
+        set={run,label,profile:group.profile,areas:[]};
+        sets.push(set);
+      }
+      set.areas.push(group);
+    }
+  });
+  panel.hidden=byId("stability-link").hidden=!sets.length;
+  if(!sets.length) return;
+  sets.sort((a,b)=>Number(b.areas[0].task==="generation")-Number(a.areas[0].task==="generation"));
+  const [setField,setChoice]=chartField("Run and prompt profile",sets.map(s=>s.label));
+  const [areaField,areaChoice]=chartField("Measure",[]);
+  const [sortField,sortChoice]=chartField("Order by",[]);
+  const [limitField,limit]=chartField("Show",["Top 10","All models"]);
+  const controls=element("div",undefined,"chart-controls");
+  controls.append(setField,areaField,sortField,limitField);
+  const view=element("div");
+  const help=element("details");
+  help.append(element("summary","How to read the intervals and ranks"),
+    element("p","The dot marks the observed score. The horizontal line shows a 95% Wilson confidence interval using the number of answered questions. Small sets can give wide intervals even at 100%. These fixed questions are a limited sample of possible tasks.","small"),
+    element("p","Rank stability uses "+resampleCount.toLocaleString("en")+" simulated samples of the same size, drawing questions with replacement. Each draw uses the same question indices for every competing model within one language. The range covers the middle 95% of sampled ranks. First alone counts outright wins. First incl. ties also counts shared wins, so its percentages can add up to more than 100%. This measures sensitivity to the question mix. It cannot measure variation between model runs.","small"),
+    element("p","Only complete results with matching questions, suite, scope, profile and grader within a run compete. At least two competitors are required. Ties share rank. Ordering and display limits never change the competition. Retries are excluded. The phase filter applies only to speed measurements.","small"));
+  panel.append(element("h2","Language comparison and ranking stability"),controls,view,help);
+  const pct=x=>(100*x).toFixed(1)+"%";
+  function plot(stat,lang) {
+    const row=element("div",undefined,"interval-row "+lang);
+    row.append(element("b",lang.toUpperCase()));
+    if(!stat?.n) {row.append(element("span","No scored answers","muted small"));return row;}
+    const track=element("div",undefined,"interval-axis");
+    const line=element("span",undefined,"interval-band"), dot=element("span",undefined,"interval-dot");
+    const [lo,hi]=stat.interval;
+    line.style.left=100*lo+"%";line.style.width=100*(hi-lo)+"%";
+    dot.style.left=100*stat.score+"%";
+    track.append(line,dot);
+    track.setAttribute("aria-hidden","true");
+    const score=element("span",pct(stat.score)+" · "+stat.passed+"/"+stat.n);
+    score.append(element("div",pct(lo)+" – "+pct(hi),"muted small"));
+    row.append(track,score);
+    return row;
+  }
+  function draw(){
+    const set=sets[setChoice.selectedIndex], group=set.areas[areaChoice.selectedIndex];
+    const languages=["en","fa"].filter(lang=>group.versions[lang]);
+    const both=languages.length===2, order=sortChoice.value;
+    const entries=Object.entries(group.rows).map(([index,row])=>{
+      const name=set.run.models[Number(index)].metadata.id;
+      const gap=[row.en,row.fa].every(s=>s?.n&&s.n===s.planned)
+        ?100*(row.fa.score-row.en.score):null;
+      return {name,row,gap};
+    });
+    const priority=e=>{
+      if(order==="Largest gap") return e.gap===null?-1:Math.abs(e.gap);
+      const stat=e.row[order==="Persian"?"fa":"en"];
+      return stat?.n&&stat.n===stat.planned?stat.score:-1;
+    };
+    entries.sort((a,b)=>priority(b)-priority(a)||a.name.localeCompare(b.name));
+    const visible=limit.selectedIndex?entries:entries.slice(0,10);
+    const caption=languages.map(lang=>(lang==="en"?"English":"Persian")+" · "+group.versions[lang].join(", ")).join("   /   ");
+    const note=both?"The gap is Persian minus English in percentage points. Question sets and difficulty can differ, so the gap alone cannot isolate language ability.":"Only one language is available for this measure.";
+    const title=element("p",visible.length+" of "+entries.length+" models · "+caption,"muted small");
+    const statCell=(row,format)=>{
+      const cell=element("div");
+      for(const lang of languages) {
+        const s=row[lang];
+        cell.append(element("div",s?.rank==null?"—":format(s),"rank-line "+lang));
+      }
+      return cell;
+    };
+    const headings=["Model","Score and 95% interval · 0 to 100%","Rank","Rank range","First alone","First incl. ties"];
+    if(both) headings.push("FA − EN");
+    const body=visible.map(({name,row,gap})=>{
+      const model=element("div",name,"stability-name"), chart=element("div");
+      for(const lang of languages){
+        const s=row[lang];
+        chart.append(plot(s,lang));
+        if(s&&s.n!==s.planned) model.append(element("div",lang.toUpperCase()+" incomplete · "+s.n+"/"+(s.planned??"?")+" answered","muted small"));
+      }
+      const result=[model,chart,statCell(row,s=>"#"+s.rank+" / "+s.competitors),
+        statCell(row,s=>s.low+"–"+s.high),statCell(row,s=>pct(s.outright)),statCell(row,s=>pct(s.first))];
+      if(both) result.push(gap===null?"—":(gap>0?"+":"")+gap.toFixed(1)+" pp");
+      return result;
+    });
+    const small=entries.some(e=>languages.some(lang=>e.row[lang]?.n>0&&e.row[lang].n<10));
+    view.replaceChildren(title,element("p",note,"small"));
+    if(small) view.append(element("p","Some scores use fewer than 10 questions. A single answer can move the rankings considerably.","small recommendation"));
+    view.append(table(headings,body));
+  }
+  function areaChanged(){
+    const previous=sortChoice.value;
+    const versions=sets[setChoice.selectedIndex].areas[areaChoice.selectedIndex].versions;
+    const names=[...(versions.en?["English"]:[]),...(versions.fa?["Persian"]:[]),...(versions.en&&versions.fa?["Largest gap"]:[])];
+    sortChoice.replaceChildren(...names.map(name=>element("option",name)));
+    if(names.includes(previous)) sortChoice.value=previous;
+    draw();
+  }
+  function setChanged(){
+    const previous=areaChoice.value;
+    const areas=sets[setChoice.selectedIndex].areas;
+    areaChoice.replaceChildren(...areas.map(g=>element("option",g.area)));
+    if(areas.some(g=>g.area===previous)) areaChoice.value=previous;
+    areaChanged();
+  }
+  setChoice.onchange=setChanged;areaChoice.onchange=areaChanged;
+  sortChoice.onchange=limit.onchange=draw;
+  setChanged();
+}
+
 function render() {
   chartPainters=[];
   const rows=selected();
@@ -1192,6 +1331,7 @@ function render() {
         element("span",m.status,"badge"+(m.status==="completed"?"":" bad")),m.reason];
     })));
   replace("resources",resources(rows));
+  stabilityPanel();
   replace("comparison",comparisons(rows));
   replace("prompt-comparison",promptComparison());
   replace("evidence",evidence(rows));
