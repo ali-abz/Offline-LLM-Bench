@@ -61,9 +61,18 @@ Choose **Quick → Full** or pass `--quick-then-full` to screen first and advanc
 
 Enable **Include Persian** in **Models → Run settings** or pass `--persian` to the CLI. This adds offline Persian prompts to the selected quality and speed tests. The report shows separate Persian scores, saved prompts and answers, and copyable test IDs.
 
-- **Instruct** adds 16 cases for instruction following, JSON, answers from a passage, reasoning, and Python. The suite follows the selected zero-shot or few-shot setting, with Persian worked examples. **Quick → Full** runs the Persian suite once for each screened model and uses English Quick scores to select finalists. Short-answer grading accepts Persian and Arabic digit forms and common Persian letter variants. JSON and Python syntax are checked strictly.
-- **Embedding** adds eight Persian retrieval queries over 16 related documents and reports Recall@1, Recall@3, and mean reciprocal rank.
-- **Decision** adds 24 Persian text cases when text is selected, and 16 Persian image questions when images are selected. **Both** includes both Persian suites with the same model load. The image suite reuses the English suite's drawings with localized questions and option descriptions.
+- **Instruct** adds 82 questions per profile. These cover 10 instruction tasks, 12 JSON extractions, 10 passage questions, 12 reasoning questions, 16 Python tasks, 10 language questions, 6 conversational prompts and 6 writing corrections. Paired mode gives 164 Persian attempts. Short answers accept common digit and letter variants. Spelling tasks preserve half-spaces. Python and JSON remain strict.
+- **Quick** uses the first 16 Persian Instruct questions. **Quick → Full** selects finalists using English JSON and programming results and reuses both languages’ screening attempts. Only finalists receive the remaining 66 Persian questions per profile.
+- **Embedding** adds 56 Persian searches over 208 documents, processed in batches of at most 16. Each query has one designated answer. The report shows its rank and the five nearest documents, Recall@1/3/5, MRR and nDCG@5. The timed Persian batch remains 16 documents.
+- **Decision** adds 48 Persian text items (16 in Quick) and 16 Persian image items when images are enabled. Selecting **Both** uses one model load. Text v2 gives every answer position equal frequency within each Persian category, with at most one extra occurrence in Quick and English. English and Persian now specify opening hours and exactly one single-color label per package. Older saved questions keep their own suite IDs and answer keys.
+
+### Output limits and diagnostic retries
+
+Under **Run settings → Advanced**, JSON tokens and Reasoning tokens override the usual output budget for those question types. The CLI equivalents are `--json-tokens` and `--reasoning-tokens`. The latter limits the entire reply. Programming uses `--code-tokens`. Choose a context large enough for both the rendered prompt and the answer.
+
+**Retry capped** (`--retry-truncated`) retries a failed generation quality answer once if it hit its token limit. It uses up to twice the original budget within the configured context. The first attempt alone determines scores and screening. The report keeps the diagnostic answer and grade with the first attempt. Retries take additional time and are off by default.
+
+**Disable thinking** (`--disable-thinking`) requests `enable_thinking=false` for generation quality templates that advertise that variable. Support depends on the runtime. Reports distinguish the request, visible thinking markers and any reported thinking-token count. Missing markers cannot confirm that thinking was disabled. This option defaults to off.
 
 ```bash
 python3 -m llmbench run /path/to/gguf --model-id model.gguf --quick-quality --persian --out runs/persian

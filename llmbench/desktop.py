@@ -53,7 +53,8 @@ CASE_NAMES = {
     "instructions": "Follow instructions", "extraction": "Extract JSON fields",
     "grounded": "Answer from a passage", "reasoning": "Short reasoning",
     "programming-writing": "Write code", "programming-tracing": "Trace code",
-    "programming-repair": "Repair code",
+    "programming-repair": "Repair code", "language": "Language understanding",
+    "colloquial": "Conversational Persian", "correction": "Writing correction",
     "routing": "Request routing", "evidence": "Evidence judgments",
     "policy": "Apply a policy", "validation": "Validate a record",
 }
@@ -640,7 +641,12 @@ class Desktop(QMainWindow):
             form.setVerticalSpacing(5)
             form.setHorizontalSpacing(8)
             form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-            pages.addWidget(page)
+            scroll = QScrollArea()
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            pages.addWidget(scroll)
             forms.append(form)
         switch(0)
         layout.addLayout(tabs)
@@ -652,6 +658,14 @@ class Desktop(QMainWindow):
         self.threads = self.make_spin(1, os.cpu_count() or 1, min(8, os.cpu_count() or 1))
         self.consecutive = self.make_spin(0, 99, 2)
         self.independent = self.make_spin(0, 99, 2)
+        self.json_tokens = self.make_spin(0, 32768, 0, 32)
+        self.reasoning_tokens = self.make_spin(0, 32768, 0, 32)
+        for field in (self.json_tokens, self.reasoning_tokens):
+            field.setSpecialValueText("Default")
+        self.retry_truncated = QCheckBox("Off")
+        self.disable_thinking = QCheckBox("Off")
+        for field in (self.retry_truncated, self.disable_thinking):
+            field.toggled.connect(lambda checked, field=field: field.setText("On" if checked else "Off"))
         self.code_tokens = self.make_spin(1, 32768, 256, 32)
         self.timeout = self.make_spin(1, 7200, 180, 30)
         self.reserve = DecimalField()
@@ -689,7 +703,7 @@ class Desktop(QMainWindow):
             ("Output tokens", self.tokens, "Maximum length of a generated answer. Tokens are pieces of words."),
             ("Quality tests", self.quality, "Choose what to score. Quick uses fewer questions. Off lets you run just the speed tests."),
             ("Compare examples", self.paired_quality, "Answer each quality question twice: once on its own and once with two worked examples. Turn this off for zero-shot only."),
-            ("Include Persian", self.include_persian, "Add Persian prompts to the selected tests. Persian scores appear separately in the report."),
+            ("Include Persian", self.include_persian, "Adds 82 Instruct questions, 56 retrieval queries or 48 text decisions. Quick uses 16 Instruct or text decision cases. Image adds 16 Persian questions."),
             ("Speed tests", self.speed, "Measure throughput and latency with extra requests. With speed off, quality needs only one model load."),
             ("Consecutive runs", self.consecutive, "Repeat speed tests in one worker, keeping the model loaded between repeats."),
             ("Independent runs", self.independent, "Start a new worker and reload the model for each speed repeat."),
@@ -701,6 +715,10 @@ class Desktop(QMainWindow):
             ("RAM reserve", self.reserve, "Leave this much RAM available for the system. The worker stops if availability drops below it."),
             ("GPU layers", self.gpu_layers, "Auto chooses a layer count for each model using available VRAM and your reserve. Enter a number to set a manual limit."),
             ("VRAM reserve", self.gpu_reserve, "Graphics memory to leave available for the display and other apps."),
+            ("JSON tokens", self.json_tokens, "Set a separate limit for JSON answers. Default uses Output tokens."),
+            ("Reasoning tokens", self.reasoning_tokens, "Total answer limit for reasoning questions. Default uses Output tokens."),
+            ("Retry capped", self.retry_truncated, "Retry failed answers that hit the limit once with up to twice the tokens. The first score stays official."),
+            ("Disable thinking", self.disable_thinking, "Ask supported templates to skip reasoning. The runtime can ignore this request. Check the saved output."),
             ("Code tokens", self.code_tokens, "Maximum answer length for each programming question."),
             ("Timeout (s)", self.timeout, "Maximum wait for a model to load or an inference request to finish, in seconds."),
         ):
@@ -708,6 +726,7 @@ class Desktop(QMainWindow):
 
         self.config_fields = [self.devices, self.context, self.tokens, self.batch, self.threads, self.speed, self.consecutive,
                               self.independent, self.reserve, self.quality, self.paired_quality, self.include_persian, self.code_tokens, self.timeout,
+                              self.json_tokens, self.reasoning_tokens, self.retry_truncated, self.disable_thinking,
                               self.gpu_layers, self.gpu_reserve]
         for field in (self.context, self.tokens, self.batch, self.reserve, self.gpu_layers, self.gpu_reserve):
             field.valueChanged.connect(self.schedule_admission)
@@ -716,8 +735,7 @@ class Desktop(QMainWindow):
         self.speed.toggled.connect(self.schedule_admission)
         self.include_persian.toggled.connect(self.update_controls)
 
-        layout.addWidget(pages)
-        layout.addStretch()
+        layout.addWidget(pages, 1)
         self.hint_panel = QFrame(objectName="hintPanel")
         help_layout = QVBoxLayout(self.hint_panel)
         help_layout.setContentsMargins(9, 7, 9, 8)
@@ -1313,7 +1331,8 @@ class Desktop(QMainWindow):
         quality = self.quality.currentData() != "off"
         self.basic_settings.setRowVisible(self.tokens, generation)
         self.basic_settings.setRowVisible(self.paired_quality, generation and quality)
-        self.advanced_settings.setRowVisible(self.code_tokens, generation and quality)
+        for field in (self.code_tokens, self.json_tokens, self.reasoning_tokens, self.retry_truncated, self.disable_thinking):
+            self.advanced_settings.setRowVisible(field, generation and quality)
         self.basic_settings.setRowVisible(self.speed, not image)
         speed = self.speed_enabled()
         self.basic_settings.setRowVisible(self.consecutive, speed)
@@ -1341,7 +1360,12 @@ class Desktop(QMainWindow):
             workloads.append(f"{repeats} speed repeats")
         summary = " + ".join(workloads)
         if self.include_persian.isChecked():
-            summary += " · Persian included"
+            scope = self.quality.currentData()
+            counts = {"generation": {"full": "82", "quick": "16", "shortlist": "16 → 82"},
+                      "decision": {"full": "48", "quick": "16", "image": "16", "both": "48 + 16"},
+                      "embedding": {"full": "56"}}
+            count = counts.get(self.model_category, {}).get(scope)
+            summary += " · Persian " + (count if count else "included")
         self.start_summary.setText(blocked or f"{MODEL_CATEGORIES[self.model_category]} · {len(chosen)} selected · {summary}")
         self.build_report.setEnabled(not self.reporting and not self.running and bool(self.result_table.selectedItems()))
         self.open_report_button.setEnabled(self.latest_report is not None)
@@ -1414,6 +1438,14 @@ class Desktop(QMainWindow):
             arguments.append("--zero-shot")
         if self.include_persian.isChecked():
             arguments.append("--persian")
+        if self.model_category in {"generation", "all"} and self.quality.currentData() != "off":
+            for field, flag in ((self.json_tokens, "--json-tokens"), (self.reasoning_tokens, "--reasoning-tokens")):
+                if field.value():
+                    arguments.extend([flag, str(field.value())])
+            if self.retry_truncated.isChecked():
+                arguments.append("--retry-truncated")
+            if self.disable_thinking.isChecked():
+                arguments.append("--disable-thinking")
         for model in chosen:
             arguments.extend(["--model-id", model])
         command = Command(self, arguments, events=True)
@@ -1630,6 +1662,8 @@ class Desktop(QMainWindow):
             if data.get("language") == "fa":
                 profile = "Persian " + profile.lower()
             self.current_action = f"Question {data['index']}/{data['total']} · {profile} · {category}"
+            if data.get("retry"):
+                self.current_action += " · Diagnostic retry"
             self.current_input = data["prompt"]
             self.receiving_output = False
             self.preview_text.setPlaceholderText("Waiting for the model’s answer…")
@@ -1638,6 +1672,11 @@ class Desktop(QMainWindow):
                 detail = f"Attempt {data['attempt']}/{data['attempts']} · " + detail
             self.set_step(self.current_action, detail)
             self.update_preview(self.current_action, self.current_input, "")
+        elif event == "retry_result":
+            result = "Passed" if data.get("passed") else "Failed" if data["executed"] else "Skipped"
+            detail = data.get("reason") or "Original score retained"
+            self.publish_preview(self.current_action, self.current_input, data.get("preview") or detail)
+            self.add_recent(self.current_action, result, detail, self.current_input, data.get("preview") or detail)
         elif event == "quality_progress":
             result = "Passed" if data["case_passed"] else "Failed" if data["executed"] else "Skipped"
             if data.get("skip_kind") == "request":
@@ -1839,7 +1878,7 @@ class Desktop(QMainWindow):
 
     @staticmethod
     def is_current_report(report):
-        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="12"')
+        return Desktop.report_has_marker(report, 'name="llmbench-report-layout" content="13"')
 
     @staticmethod
     def report_has_marker(report, marker):

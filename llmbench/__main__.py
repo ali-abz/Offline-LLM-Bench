@@ -40,6 +40,10 @@ def with_settings(args):
             "threads": args.threads, "consecutive": args.consecutive if speed else 0,
             "independent": args.independent if speed else 0, "speed": speed,
             "reserve_bytes": int(args.reserve_gib * hardware.GIB), "timeout": args.timeout,
+            "retry_truncated": getattr(args, "retry_truncated", False),
+            "disable_thinking": getattr(args, "disable_thinking", False),
+            "json_tokens": getattr(args, "json_tokens", None),
+            "reasoning_tokens": getattr(args, "reasoning_tokens", None),
             "quality": args.quality, "code_tokens": args.code_tokens, "quality_profile": args.quality_profile,
             "quality_scope": args.quality_scope, "include_persian": getattr(args, "persian", False),
             "gpu_layers": args.gpu_layers, "gpu_reserve_bytes": args.gpu_reserve_mib * hardware.MIB}
@@ -82,7 +86,14 @@ def performance(worker, task, workloads, on_start=None):
 def retrieval(worker, language=None):
     localized = language == persian.LANGUAGE
     documents, fixtures = (persian.DOCUMENTS, persian.QUERIES) if localized else (DOCUMENTS, QUERIES)
-    vectors = worker.embed([*documents, *(query for query, _ in fixtures)], keep_vectors=True)["vectors"]
+    texts = [*documents, *(query for query, _ in fixtures)]
+    vectors = []
+    for start in range(0, len(texts), 16):
+        inputs = texts[start:start + 16]
+        batch = worker.embed(inputs, keep_vectors=True)["vectors"]
+        if len(batch) != len(inputs) or any(len(v) != len((vectors or batch)[0]) for v in batch):
+            raise WorkerError("embedding dimensions or count changed between batches")
+        vectors.extend(batch)
     import math
 
     def cosine(left, right):
@@ -91,16 +102,19 @@ def retrieval(worker, language=None):
 
     ranks = []
     queries = []
+    top_k = 5 if localized else 3
     for query, (prompt, expected) in zip(vectors[len(documents):], fixtures, strict=True):
         scores = [cosine(query, vector) for vector in vectors[:len(documents)]]
         order = sorted(range(len(documents)), key=scores.__getitem__, reverse=True)
         rank = order.index(expected) + 1
         ranks.append(rank)
         queries.append({"prompt": prompt, "expected": documents[expected], "rank": rank,
-                        "top": [documents[index] for index in order[:3]],
-                        **({"language": language, "top_scores": [scores[index] for index in order[:3]]} if localized else {})})
+                        "top": [documents[index] for index in order[:top_k]],
+                        **({"language": language, "top_scores": [scores[index] for index in order[:top_k]]} if localized else {})})
     return {"suite": persian.RETRIEVAL if localized else "retrieval-v1",
-            **({"language": language, "recall_at_1": ranks.count(1) / len(ranks)} if localized else {}),
+            **({"language": language, "recall_at_1": ranks.count(1) / len(ranks),
+                "recall_at_5": sum(r <= 5 for r in ranks) / len(ranks),
+                "ndcg_at_5": sum(1 / math.log2(r + 1) for r in ranks if r <= 5) / len(ranks)} if localized else {}),
             "ranks": ranks, "cases": len(ranks), "recall_at_3": sum(rank <= 3 for rank in ranks) / len(ranks),
             "mrr": sum(1 / rank for rank in ranks) / len(ranks), "document_count": len(documents),
             "tie_break": "document fixture order", "documents": documents, "queries": queries}
@@ -254,7 +268,7 @@ def bench(args):
                                 workloads += [("generation-fa-short", persian.SHORT), ("generation-fa-long", persian.LONG)]
                             else:
                                 workloads += [("embedding-fa-single", list(persian.DOCUMENTS[:1])),
-                                              ("embedding-fa-batch", list(persian.DOCUMENTS))]
+                                              ("embedding-fa-batch", list(persian.DOCUMENTS[:16]))]
                         for repetition in group:
                             worker.phase = "performance"
                             repetition_index = len(found["runs"]) // len(workloads) + 1
@@ -296,6 +310,11 @@ def bench(args):
                                         last = quality["cases"][-1]
                                         label = "Persian quality" if last.get("language") == persian.LANGUAGE else "quality"
                                         message = f"  {label}: {count}/{quality['total']} cases processed" if count % 8 == 0 else None
+                                        if "retry" in last:
+                                            retry = last["retry"]
+                                            emit("retry_result", reason=retry.get("reason"), passed=retry.get("passed"),
+                                                 preview=retry.get("output", "")[:12000], executed=retry["executed"])
+                                            return
                                         preview = last.get("output") or last.get("selected") or ""
                                         if "probabilities" in last:
                                             preview += "\n" + json.dumps(last["probabilities"], indent=2)
@@ -329,10 +348,11 @@ def bench(args):
                                             worker, model, checkpoint, start_case,
                                             **({"previous": found["quality"]} if completing else {}),
                                         )
-                                        if settings["include_persian"] and not completing:
+                                        if settings["include_persian"]:
                                             try:
                                                 found["persian_quality"] = run_quality(
                                                     worker, model, partial(checkpoint, field="persian_quality"), start_case,
+                                                    previous=found.get("persian_quality") if completing else None,
                                                     suite=persian.GENERATION)
                                             except ERRORS as exc:
                                                 found.setdefault("persian_quality", {})["error"] = error_message(exc)
@@ -472,6 +492,10 @@ def main():
     run.set_defaults(quality_profile=PAIRED)
     run.add_argument("--persian", action="store_true",
                      help="add offline Persian fixtures to the selected quality and speed workloads")
+    run.add_argument("--retry-truncated", action="store_true", help="retry a capped quality answer once, keeping the original score")
+    run.add_argument("--disable-thinking", action="store_true", help="request non-thinking mode for templates exposing enable_thinking")
+    run.add_argument("--json-tokens", type=positive, help="override the output cap for JSON extraction")
+    run.add_argument("--reasoning-tokens", type=positive, help="override the output cap for reasoning")
     run.add_argument("--code-tokens", type=positive, default=256, help="output token cap for programming quality cases")
     scopes = run.add_mutually_exclusive_group()
     scopes.add_argument("--quick-quality", dest="quality_scope", action="store_const", const="quick",

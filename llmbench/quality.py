@@ -3,7 +3,7 @@ import ast
 import json
 import re
 import urllib.error
-from . import codejudge, persian
+from . import codejudge, persian, persian_generation
 from .runtime import GENERATION_OPTIONS, WorkerError, WorkloadUnavailable
 
 LEGACY_VERSION = "generation-quality-v1"
@@ -12,7 +12,7 @@ ZERO = "zero-shot"
 FEW = "few-shot-v2"
 PAIRED = "paired"
 GRADER_VERSION = "grading-v4"
-GENERATION_SUITES = {LEGACY_VERSION, VERSION, persian.GENERATION}
+GENERATION_SUITES = {LEGACY_VERSION, VERSION, *persian.GENERATION_SUITES}
 QUICK_CASES = (1, 8, 9, 13, 16, 17, 23, 25, 28, 32, 33, 34, 36, 38, 42, 46)
 
 INSTRUCTIONS = [
@@ -161,8 +161,10 @@ def extraction_answer(output, expected, *, normalize=None):
 
 
 def fixtures(suite=VERSION):
-    if suite == persian.GENERATION:
+    if suite in persian.GENERATION_SUITES:
         yield from persian.GENERATION_CASES
+        if suite == persian.GENERATION:
+            yield from persian_generation.extra_cases(PROGRAM)
         return
     for index, (prompt, patterns) in enumerate(INSTRUCTIONS):
         if suite == VERSION and index == 0:
@@ -189,7 +191,7 @@ def fixtures(suite=VERSION):
 
 
 def score(category, expected, output, suite=VERSION):
-    normalize = persian.normalize if suite == persian.GENERATION else None
+    normalize = persian.normalize if suite in persian.GENERATION_SUITES else None
     if category == "instructions":
         actual = normalize(output) if normalize else output
         if normalize:
@@ -199,8 +201,12 @@ def score(category, expected, output, suite=VERSION):
                 "constraints_passed": sum(tests), "constraints": len(tests)}
     if category == "extraction":
         return extraction_answer(output, expected, normalize=normalize)
-    if category in {"grounded", "reasoning"}:
+    if category in {"grounded", "reasoning", *persian_generation.EXAMPLES}:
         abstention = "نامشخص" if normalize else "NOT_FOUND"
+        if category == "correction":
+            # These answers test the spelling itself, including U+200C.
+            passed = output.strip().removesuffix(".") in expected
+            return {"passed": passed, "reason": None if passed else "spelling mismatch"}
         grade = text_answer(output, expected, normalize_punctuation=suite != LEGACY_VERSION, normalize=normalize)
         if category == "grounded":
             grade.update(answerable=expected != [abstention],
@@ -284,12 +290,14 @@ def examples_for(category, expected, suite=VERSION):
     key = category
     if category in {"programming-writing", "programming-repair"}:
         key = f"programming-{expected['style']}"
-    return (persian.EXAMPLES if suite == persian.GENERATION else FEW_SHOT_EXAMPLES)[key]
+    if key in persian_generation.EXAMPLES:
+        return persian_generation.EXAMPLES[key]
+    return (persian.EXAMPLES if suite in persian.GENERATION_SUITES else FEW_SHOT_EXAMPLES)[key]
 
 
 def with_examples(category, prompt, expected, profile="few-shot-v1", *, suite=VERSION):
     examples = examples_for(category, expected, suite)
-    if suite == persian.GENERATION:
+    if suite in persian.GENERATION_SUITES:
         prefix = "\n\n".join(f"نمونهٔ {index}\nدرخواست: {request}\nپاسخ:\n{answer}"
                              for index, (request, answer) in enumerate(examples, 1))
         return f"{prefix}\n\nپایان نمونه‌ها. مسئلهٔ زیر را با قالب خواسته‌شده پاسخ بده.\nمسئله:\n{prompt}"
@@ -308,7 +316,7 @@ def reference(category, expected):
         if expected == [r"\AYES\Z"]:
             return "YES"
         return "Required formatting and wording are specified in the prompt."
-    if category in {"grounded", "reasoning"}:
+    if category in {"grounded", "reasoning", *persian_generation.EXAMPLES}:
         return " / ".join(expected)
     if category == "programming-tracing":
         return repr(expected["expected"])
@@ -317,14 +325,30 @@ def reference(category, expected):
     return json.dumps(expected, ensure_ascii=False)
 
 
+def retry_capped(worker, record, category, expected, suite):
+    """Retry once within the existing context. Never replace the first measurement."""
+    cap = record["token_limit"]
+    remaining = worker.settings["context"] - record["prompt_tokens"]
+    limit = min(2 * cap, remaining)
+    if limit <= cap:
+        return {"executed": False, "reason": "No room for a larger answer in this context"}
+    try:
+        answer = worker.complete(record["prompt"], tokens=limit, chat=True)
+    except (WorkerError, urllib.error.HTTPError, TimeoutError) as exc:
+        worker.check()
+        return {"executed": False, "token_limit": limit, "reason": str(exc)}
+    grade = score_answer(category, expected, answer["output"], answer["stop_reason"], suite)
+    return dict(answer, **grade, executed=True, token_limit=limit)
+
+
 def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, suite=VERSION):
-    language = {"language": persian.LANGUAGE} if suite == persian.GENERATION else {}
+    language = {"language": persian.LANGUAGE} if suite in persian.GENERATION_SUITES else {}
     if not model.get("chat_template"):
         return {"suite": suite, **language, "error": "model has no native chat template"}
     requested = worker.settings.get("quality_scope", "full")
-    scope = "full" if language or previous is not None or requested == "full" else "quick"
+    scope = "full" if previous is not None or requested == "full" else "quick"
     work = [(case_id, case) for case_id, case in enumerate(fixtures(suite), 1)
-            if scope == "full" or case_id in QUICK_CASES]
+            if scope == "full" or case_id in (range(1, 17) if language else QUICK_CASES)]
     profile = worker.settings.get("quality_profile", "few-shot-v1" if worker.settings.get("few_shot") else ZERO)
     profiles = (ZERO, FEW) if profile == PAIRED else (profile,)
     summary = {"suite": suite, **language, "grader": GRADER_VERSION, "scope": scope, "prompt_profile": profile, "cases": [],
@@ -344,7 +368,10 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
             if (case_id, variant) in recorded:
                 continue
             prompt = task if variant == ZERO else with_examples(category, task, expected, variant, suite=suite)
-            tokens = worker.settings.get("code_tokens") if category.startswith("programming-") else None
+            budget = {"extraction": "json_tokens", "reasoning": "reasoning_tokens"}.get(category)
+            if category.startswith("programming-"):
+                budget = "code_tokens"
+            tokens = worker.settings.get(budget) if budget else None
             token_limit = tokens or worker.settings["tokens"]
             if case_started is not None:
                 case_started(index=index, category=category, profile=variant, prompt=prompt, total=len(work),
@@ -367,6 +394,14 @@ def run_quality(worker, model, checkpoint, case_started=None, *, previous=None, 
             summary["passed"] += outcome["passed"]
             summary["executed"] += outcome["executed"]
             checkpoint(summary)
+            if (worker.settings.get("retry_truncated") and outcome.get("stop_reason") == "limit"
+                    and not outcome["passed"] and isinstance(outcome.get("prompt_tokens"), int)):
+                saved = summary["cases"][-1]
+                if case_started:
+                    case_started(index=index, category=category, profile=variant, prompt=prompt, total=len(work),
+                                 retry=True, **language)
+                saved["retry"] = retry_capped(worker, saved, category, expected, suite)
+                checkpoint(summary)
             if not outcome["executed"] and outcome.get("skip_kind") == "request":
                 worker.check()
     return summary

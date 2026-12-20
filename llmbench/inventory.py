@@ -150,7 +150,8 @@ def describe(root, paths, shard_count):
                       key_length=meta.get(f"{arch}.attention.key_length"),
                       value_length=meta.get(f"{arch}.attention.value_length"),
                       hybrid_attention=any(key.startswith(f"{arch}.ssm.") for key in meta),
-                      pooling=pooling, chat_template=bool(meta.get("tokenizer.chat_template")), **decision)
+                      pooling=pooling, thinking_control="enable_thinking" in str(meta.get("tokenizer.chat_template", "")),
+                      chat_template=bool(meta.get("tokenizer.chat_template")), **decision)
         if decision.get("decision_type") == "lfm3-d1":
             projector = vision_projector(paths[0])
             if projector:

@@ -2,6 +2,7 @@
 import json
 import re
 
+from . import persian, persian_generation
 from .quality import FEW, GENERATION_SUITES, LEGACY_VERSION, examples_for, fixtures, reference, score
 from .workloads import DOCUMENTS, LONG, QUERIES, SHORT
 
@@ -126,10 +127,9 @@ def add_quality_checks(case, category, expected, suite):
             content = score(category, expected, candidate, suite)
         case["content_passed"] = content["passed"]
         case["content_fields_passed"] = content["fields_passed"]
-    elif category in {"grounded", "reasoning"}:
-        if suite == "generation-quality-fa-v1" and case["id"] == 8:
-            from .persian import normalize
-            if normalize(output.strip()).rstrip(".") == "قفسه غربی":
+    elif category in {"grounded", "reasoning", *persian_generation.EXAMPLES}:
+        if suite in persian.GENERATION_SUITES and case["id"] == 8:
+            if persian.normalize(output.strip()).rstrip(".") == "قفسه غربی":
                 case["content_passed"] = True
                 return
         case["content_passed"] = score(category, expected, output, suite)["passed"] or finding in {

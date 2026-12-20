@@ -287,7 +287,10 @@ class Worker:
         tokens = tokens or self.settings["tokens"]
         if chat:
             messages = [{"role": "user", "content": prompt}]
-            template = self.request("/apply-template", {"messages": messages})
+            options = {}
+            if self.settings.get("disable_thinking") and self.model.get("thinking_control"):
+                options["chat_template_kwargs"] = {"enable_thinking": False}
+            template = self.request("/apply-template", {"messages": messages, **options})
             prompt = template["prompt"]
         prompt_tokens = self.token_count(prompt)
         if prompt_tokens + tokens > self.settings["context"]:
@@ -333,6 +336,10 @@ class Worker:
             self.verify_placement()
         timing = final["timings"]
         rate = timing.get("predicted_per_second")
+        output = "".join(chunks)
+        usage = final.get("usage") or {}
+        details = usage.get("completion_tokens_details") or {}
+        reasoning = timing.get("reasoning_tokens", details.get("reasoning_tokens"))
         return {"latency_s": elapsed, "ttft_s": first,
                 "prompt_tokens": prompt_tokens if chat else timing.get("prompt_n"),
                 "prompt_eval_tokens": timing.get("prompt_n"), "prompt_eval_s": timing["prompt_ms"] / 1000
@@ -341,8 +348,11 @@ class Worker:
                 "output_tokens": timing.get("predicted_n"),
                 "prompt_tps": timing.get("prompt_per_second"), "decode_tps": rate,
                 "decode_tpm": rate * 60 if rate is not None else None,
-                "stop_reason": final.get("stop_type"), "output": "".join(chunks),
-                **({"model_input": prompt} if chat else {})}
+                "stop_reason": final.get("stop_type"), "output": output,
+                **({"reasoning_tokens": reasoning} if type(reasoning) is int and reasoning >= 0 else {}),
+                **({"model_input": prompt, "thinking_control_requested": bool(options),
+                    "thinking_tags_observed": any(tag in output for tag in ("<think>", "</think>"))}
+                   if chat else {})}
 
     def embed(self, texts, keep_vectors=False):
         counts = [self.token_count(text) for text in texts]

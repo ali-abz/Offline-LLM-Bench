@@ -1,6 +1,7 @@
 """Offline decision fixtures and model readouts."""
 import json
 import math
+import random
 import re
 from statistics import median
 import time
@@ -9,7 +10,7 @@ from urllib.error import HTTPError
 from . import image_decision, persian
 from .runtime import WorkloadUnavailable, WorkerError
 
-VERSION = "decision-choice-v1"
+VERSION = "decision-choice-v2"
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 JEVK5_TEMPERATURES = {
     ("2b", "0.2"): 1.42, ("4b", "0.2"): 1.532, ("4b", "0.3"): 1.22,
@@ -40,12 +41,12 @@ FIXTURES = (
       "insufficient": "The evidence leaves the claim unresolved"},
      (
          ("Record: Both forms arrived Tuesday. Form A was approved. Claim: Form B was approved.", "insufficient"),
-         ("Record: The west gate opens after 9 on weekends. It is Saturday at 8. Claim: The west gate is open.", "contradicted"),
-         ("Record: Lee is the only person with a locker key. Claim: Nobody other than Lee has a key.", "supported"),
+         ("Record: On Saturdays the west gate is open only from 09:00 to 18:00. It is Saturday at 08:00. Claim: The west gate is open.", "contradicted"),
+         ("Record: Lee is the only person with a locker key. Claim: Nobody other than Lee has a locker key.", "supported"),
          ("Record: The shelf was empty on Monday. Claim: The shelf was empty on Tuesday.", "insufficient"),
          ("Record: The permit was issued on the fourth, two days after the request. Claim: The request was made on the second.", "supported"),
          ("Record: The cancelled flight was 52; flight 58 departed. Claim: Flight 58 was cancelled.", "contradicted"),
-         ("Record: Only three packages arrived. All three bore green labels. Claim: No package that arrived had a red label.", "supported"),
+         ("Record: Only three packages arrived. Each had exactly one single-color label and all three labels were green. Claim: No package that arrived had a red label.", "supported"),
          ("Record: The 2 kg parcel went to Delft, via Leiden. Claim: Its final destination was Leiden.", "contradicted"),
      )),
     ("policy", "According to the policy, what is the correct outcome?",
@@ -104,14 +105,33 @@ def model_config(arch, metadata, stem):
 def fixtures(quick=False, *, language=None):
     groups = persian.DECISION_GROUPS if language == persian.LANGUAGE else FIXTURES
     cases_per_group = len(groups[0][3])
+    cases = []
+    # Balance the screening subset and its complement independently. Fixed
+    # permutations keep each item's options identical across Quick and Full.
     for group, (category, question, options, items) in enumerate(groups):
+        # Each partition starts where the previous partition ended in the
+        # three-position cycle. Across groups the extra positions rotate.
+        slots = [(group + i) % len(options) for i in range(cases_per_group)]
+        rng = random.Random(457 + group)
+        first, rest = slots[:4], slots[4:]
+        rng.shuffle(first)
+        rng.shuffle(rest)
+        positions = first + rest
         for index, (state, expected) in enumerate(items[:4] if quick else items):
-            case_id = group * cases_per_group + index + 1
+            if language == persian.LANGUAGE:
+                # The original six questions per group retain their case numbers.
+                case_id = group * 6 + index % 6 + 1 + (24 if index >= 6 else 0)
+            else:
+                case_id = group * cases_per_group + index + 1
             keys = list(options)
-            shift = (case_id - 1) % len(keys)
-            ordered = {key: options[key] for key in keys[shift:] + keys[:shift]}
-            yield {"id": case_id, "category": category, "state": state, "question": question,
-                   "options": ordered, "expected": expected}
+            slot = positions[index]
+            keys.remove(expected)
+            random.Random(case_id).shuffle(keys)
+            keys.insert(slot, expected)
+            ordered = {key: options[key] for key in keys}
+            cases.append({"id": case_id, "category": category, "state": state, "question": question,
+                          "options": ordered, "expected": expected})
+    yield from sorted(cases, key=lambda case: case["id"])
 
 
 def prompt_text(case):
@@ -240,7 +260,7 @@ def run_quality(worker, checkpoint, case_started=None, *, scope=None, language=N
     if scope is None:
         scope = worker.settings.get("quality_scope")
     localized = {"language": language} if language == persian.LANGUAGE else {}
-    quick = not localized and scope in {"quick", "shortlist"}
+    quick = scope in {"quick", "shortlist"}
     image = scope == "image"
     work = list(image_cases(language) if image else fixtures(quick, language=language))
     profile = "image-decision" if image else "decision"

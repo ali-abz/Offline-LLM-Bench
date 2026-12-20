@@ -93,17 +93,18 @@ class DecisionTests(unittest.TestCase):
         case = next(decision.fixtures())
         worker = FakeWorker("letter", {"choices": [{"message": {"content": "A"}}]})
         result = decision.decide(worker, case)
-        self.assertEqual(result["selected"], "billing")
+        self.assertEqual(result["selected"], list(case["options"])[0])
         self.assertNotIn("probabilities", result)
         message = json.loads(worker.calls[0][1]["messages"][1]["content"])
-        self.assertEqual(message["options"][0]["key"], "billing")
+        self.assertEqual(message["options"][0]["key"], result["selected"])
 
     def test_jevk5_probability_readout_records_missing_options(self):
         worker = FakeWorker("jevk5", {"completion_probabilities": [{"top_logprobs": [
             {"token": "B", "logprob": -0.02}, {"token": "A", "logprob": -4},
         ]}]})
-        result = decision.decide(worker, next(decision.fixtures()))
-        self.assertEqual(result["selected"], "delivery")
-        self.assertEqual(result["estimated_options"], ["technical"])
+        case = next(decision.fixtures())
+        result = decision.decide(worker, case)
+        self.assertEqual(result["selected"], list(case["options"])[1])
+        self.assertEqual(result["estimated_options"], [list(case["options"])[2]])
         self.assertAlmostEqual(sum(result["probabilities"].values()), 1)
         self.assertEqual(worker.calls[-1][1]["prompt"], [10, 11])

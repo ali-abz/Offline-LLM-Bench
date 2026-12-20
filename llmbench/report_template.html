@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="llmbench-report-layout" content="12">
+<meta name="llmbench-report-layout" content="13">
 <title>Offline Benchmark Report</title>
 <script>
 try {
@@ -95,6 +95,11 @@ function element(tag, value, className) {
 }
 function replace(id,...items) { byId(id).replaceChildren(...items); }
 const metricHints = {
+  "JSON tokens": "Output limit for extraction questions.",
+  "Reasoning tokens": "Total answer limit for reasoning questions, including any visible thinking.",
+  "Retry capped": "A diagnostic second attempt can use up to twice the original budget within the same context. Only the original counts.",
+  "Disable thinking": "Requests non-thinking mode from compatible templates. A request does not guarantee that the server honored it.",
+  "nDCG@5": "For one relevant document, a first-place result earns 1. Lower ranks earn less and ranks beyond five earn zero.",
   "Context": "The number of tokens the model can hold at once, including the prompt and answer. A token is a piece of a word.",
   "Placement": "Where inference runs. CPU uses system memory, GPU uses the graphics device, and hybrid splits work between them.",
   "Prompt profile": "Zero-shot uses the task alone. Few-shot adds worked examples. Paired quality sends both prompts, zero-shot first, for each question.",
@@ -347,6 +352,15 @@ function qualities(rows, localized=false) {
     if(q.error&&!Array.isArray(q.cases)) {
       group.append(element("summary",label+"unavailable"),element("p",q.error));
     } else if(Array.isArray(q.cases)) {
+      const attempts=q.cases.filter(c=>c.executed);
+      const retries=attempts.map(c=>c.retry).filter(r=>r?.executed);
+      const capped=attempts.filter(c=>c.stop_reason==="limit").length;
+      const diagnostics=element("p","Hit token cap "+rate(capped,attempts.length)+
+        (attempts.length?" ("+(100*capped/attempts.length).toFixed(1)+"%)":"")+
+        (run.settings.retry_truncated?" · Retry passes "+rate(retries.filter(r=>r.passed).length,retries.length)+" · Original scores retained":"")+
+        (run.settings.disable_thinking?" · Thinking control "+(m.metadata.thinking_control?"requested":"unavailable"):"")+
+        (attempts.some(c=>c.thinking_tags_observed!=null)?" · Answers with thinking tags "+attempts.filter(c=>c.thinking_tags_observed).length:""),"muted small");
+
       if(q.prompt_profile==="paired") {
         const [zero,few]=q.profiles;
         group.append(element("summary",label+"paired quality · "+rate(q.executed,q.total)+" attempts executed"));
@@ -361,6 +375,7 @@ function qualities(rows, localized=false) {
         group.append(element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · examples "+few+" · temperature "+q.decoding.temperature+
           " · seed "+q.decoding.seed+" · prompt cache "+(q.decoding.cache_prompt?"on":"off"),"muted small"),
           table(["Prompt","Strict / executed","Content / checked","Executed","Hit output cap","Comment lines","Mean comments per extractable answer"],attemptRows));
+        group.append(diagnostics);
         if(localized) group.append(table(["Area","Zero-shot passes","Few-shot passes","Gained","Regressed"],
           [...new Set(q.cases.map(c=>c.category))].map(category=>{
             const before=q.cases.filter(c=>c.category===category&&c.profile===zero);
@@ -383,11 +398,11 @@ function qualities(rows, localized=false) {
       for(const row of q.cases) (categories[row.category]??=[]).push(row);
       const program=q.cases.filter(c=>c.category.startsWith("programming-"));
       const general=q.cases.filter(c=>!c.category.startsWith("programming-"));
-      const programming=q.programming_questions??16;
+
       group.append(element("summary",label+"strict pass "+rate(q.passed,q.executed)+" · general "+rate(general.filter(c=>c.passed).length,general.filter(c=>c.executed).length)+" · programming "+rate(program.filter(c=>c.passed).length,program.filter(c=>c.executed).length)),
         element("p",scopeName(q.scope)+" · "+q.suite+" · "+(q.grader??"grading-v1")+" · executed "+rate(q.executed,q.total)+" · comment lines "+codeTotal+
           " total, "+fmt(code.length?codeTotal/code.length:undefined)+" average ("+code.length+" extractable answers)","muted small"),
-        table(["Area","Strict / executed","Content / checked","Checked details"],Object.entries(categories).map(([category,cases])=>{
+        diagnostics, table(["Area","Strict / executed","Content / checked","Checked details"],Object.entries(categories).map(([category,cases])=>{
           let detail="";
           if(category==="instructions") detail="Constraints: "+rate(cases.reduce((n,c)=>n+(c.constraints_passed??0),0),cases.reduce((n,c)=>n+(c.constraints??0),0));
           if(category==="extraction") detail="JSON: "+rate(cases.filter(c=>c.json).length,cases.length)+" · schema: "+rate(cases.filter(c=>c.schema).length,cases.length)+" · fields: "+rate(cases.reduce((n,c)=>n+(c.fields_passed??0),0),cases.reduce((n,c)=>n+(c.fields??0),0));
@@ -402,7 +417,8 @@ function qualities(rows, localized=false) {
         })));
     } else {
       group.append(element("summary",label+"MRR "+fmt(q.mrr)+" · Recall@3 "+fmt(q.recall_at_3)+
-        (localized?" · Recall@1 "+fmt(q.recall_at_1):"")),
+        (localized?" · Recall@1 "+fmt(q.recall_at_1):"")+
+        (q.recall_at_5!=null?" · Recall@5 "+fmt(q.recall_at_5)+" · nDCG@5 "+fmt(q.ndcg_at_5):"")),
         element("p",q.suite+" · "+q.cases+" queries · "+q.document_count+" documents · ranks "+q.ranks.join(", "),"muted small"));
     }
     if(q.error&&Array.isArray(q.cases)) group.appendChild(element("p",q.error,"muted small"));
@@ -602,7 +618,7 @@ function comparisonGroups(rows) {
     const q=m.quality?.suite??"quality not measured";
     const scope=m.quality?.scope??s.quality_scope??"full";
     const key=JSON.stringify([run.hardware.host,run.hardware.cpu,run.hardware.os,s.gpu?.name,s.mode,s.context,s.batch,s.threads,s.tokens,
-      s.code_tokens??s.tokens,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,!!s.include_persian,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
+      s.code_tokens??s.tokens,s.json_tokens??s.tokens,s.reasoning_tokens??s.tokens,!!s.disable_thinking,!!s.retry_truncated,s.mode==="hybrid"?s.gpu_layers:null,s.gpu_reserve_bytes,!!s.include_persian,profileOf(run),s.speed!==false,s.consecutive,s.independent,run.runtime,run.workload_version,q,task,
       scope,m.quality?.grader??"grading-v1"]);
     if(!groups.has(key)) groups.set(key,{run,q,task,scope,grader:m.quality?.grader,models:new Map()});
     const group=groups.get(key);
@@ -837,6 +853,9 @@ function evidence(rows) {
             [referenceHeading(c.category),c.reference,"expected"],["Model output",c.output||"No response captured."],
             ["Strict result",caseResult(c)+(c.stop_reason?" · stop: "+c.stop_reason:"")],
             ["Original grade",originalResult(c)],
+            ["Reported thinking tokens",c.reasoning_tokens],
+            ["Diagnostic retry",c.retry?caseResult(c.retry)+" · "+(c.retry.token_limit??"—")+" token cap · original score retained":null],
+            ["Retry output",c.retry?.output],["Retry timing",c.retry?.executed?timingSummary(c.retry):null],
             ["Content and format checks",checkSummary(c)],["Request timings",timingSummary(c)],
             ["Code comment lines",c.code?.comments],
             ["Review",[c.review?.note,c.example_echo].filter(Boolean).join(" ")]
@@ -1038,6 +1057,8 @@ function runSettings(settings, generation) {
     ["GPU layers",settings.mode==="hybrid"?(settings.gpu_layers==="auto"?"Auto per model":settings.gpu_layers):null],
     ["Speed tests",settings.speed===false?"Off":"On"],
     ["Quality scope",settings.quality===false?null:scopeName(settings.quality_scope)],
+    ["JSON tokens",generation?settings.json_tokens:null],["Reasoning tokens",generation?settings.reasoning_tokens:null],
+    ["Retry capped",generation&&settings.retry_truncated?"On":null],["Disable thinking",generation&&settings.disable_thinking?"Requested":null],
     ["Include Persian",settings.include_persian?"On":null],
     ["Consecutive repeats",settings.speed===false?null:settings.consecutive],
     ["Independent repeats",settings.speed===false?null:settings.independent],

@@ -34,6 +34,11 @@ def rescore(source, output):
                 category, _, expected = fixture
                 prior = case.get("original_grade", {"passed": case["passed"], "reason": case.get("reason")})
                 result = score_answer(category, expected, case["output"], case.get("stop_reason"), suite)
+                retry = case.get("retry")
+                if retry and retry.get("executed") and isinstance(retry.get("output"), str):
+                    for key in GRADE_FIELDS:
+                        retry.pop(key, None)
+                    retry.update(score_answer(category, expected, retry["output"], retry.get("stop_reason"), suite))
                 for key in GRADE_FIELDS:
                     case.pop(key, None)
                 case.update(result)
